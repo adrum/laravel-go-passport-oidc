@@ -2,7 +2,7 @@
 
 The OpenID Connect layer on [Passport for Laravel for Go](https://github.com/reusserdesign/laravel-go-passport), after [ronvanderheijden/openid-connect](https://github.com/ronvanderheijden/openid-connect) for Laravel Passport: ID tokens from the token endpoint, claims by scope, discovery, a userinfo endpoint, RP-Initiated Logout, and Back-Channel Logout.
 
-ID tokens are RS256 JWTs signed with Passport's keys, whose `kid` is the key's JWK thumbprint (RFC 7638), so relying parties find the key in Passport's JWKS.
+ID tokens are RS256 JWTs signed with Passport's keys and named by Passport's key ID, which the JWKS publishes, so relying parties find the key there.
 
 ## Install
 
