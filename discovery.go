@@ -22,6 +22,9 @@ func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
 	if s.config.UserInfo {
 		metadata["userinfo_endpoint"] = s.appURL + "/oauth/userinfo"
 	}
+	if s.config.EndSession.Enabled {
+		metadata["end_session_endpoint"] = s.appURL + s.config.EndSession.Path
+	}
 
 	return metadata
 }

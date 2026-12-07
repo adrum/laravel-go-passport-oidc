@@ -124,6 +124,13 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 			Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
 				route.Post("/login", logIn)
+				route.Get("/home", func(r *web.Request) *web.Response {
+					if user := r.User[User](); user != nil {
+						return web.Text("Hello, " + user.Name)
+					}
+
+					return web.Text("Hello, guest")
+				})
 			},
 		},
 	}, with...)

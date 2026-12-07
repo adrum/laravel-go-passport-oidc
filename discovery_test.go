@@ -3,6 +3,8 @@ package passportoidc_test
 import (
 	"slices"
 	"testing"
+
+	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
 )
 
 func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
@@ -20,6 +22,7 @@ func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
 		AssertJSONPath("id_token_signing_alg_values_supported", []string{"RS256"}).
 		AssertJSONPath("code_challenge_methods_supported", []string{"S256"}).
 		AssertJSONPath("request_uri_parameter_supported", false).
+		AssertJSONMissingPath("end_session_endpoint").
 		JSON[map[string]any]()
 
 	scopes := toStrings(metadata["scopes_supported"])
@@ -39,6 +42,15 @@ func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
 	}
 }
 
+func TestDiscoveryNamesLogoutOnceEnabled(t *testing.T) {
+	client := newApp(t, func(cfg *passportoidc.Config) {
+		cfg.EndSession.Enabled = true
+	})
+
+	client.Get("/.well-known/openid-configuration").AssertOK().
+		AssertJSONPath("end_session_endpoint", "http://localhost/oauth/logout")
+}
+
 func TestTheJWKSIsPassports(t *testing.T) {
 	client := newApp(t, nil)
 
@@ -56,4 +68,5 @@ func TestEndpointsCanBeTurnedOff(t *testing.T) {
 	client.Get("/.well-known/openid-configuration").AssertNotFound()
 	client.Get("/oauth/jwks").AssertNotFound()
 	client.Get("/oauth/userinfo").AssertNotFound()
+	client.Get("/oauth/logout").AssertNotFound()
 }

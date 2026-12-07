@@ -76,19 +76,68 @@ func TestClaimSetsCantReplaceStandardScopes(t *testing.T) {
 
 func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	cfg := configFromEnv(config.NewEnv(map[string]string{
-		"OIDC_ISSUER":           "https://id.example.com",
-		"OIDC_ID_TOKEN_MINUTES": "15",
+		"OIDC_ISSUER":                            "https://id.example.com",
+		"OIDC_ID_TOKEN_MINUTES":                  "15",
+		"OIDC_END_SESSION":                       "true",
+		"OIDC_END_SESSION_PATH":                  "/logout/oidc",
+		"OIDC_END_SESSION_CONFIRM":               "false",
+		"OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT": "false",
+		"OIDC_END_SESSION_DEFAULT_REDIRECT":      "/bye",
 	}))
 
 	if cfg.Issuer != "https://id.example.com" || cfg.IDTokenLifetime != 15*time.Minute {
 		t.Errorf("the issuer and lifetime are %q and %v", cfg.Issuer, cfg.IDTokenLifetime)
+	}
+	end := cfg.EndSession
+	if !end.Enabled || end.Path != "/logout/oidc" || end.Confirm != ConfirmNever || end.RequireIDTokenHint || end.DefaultRedirect != "/bye" {
+		t.Errorf("the end session settings are %+v", end)
 	}
 	if err := cfg.check(); err != nil {
 		t.Error(err)
 	}
 
 	defaults := configFromEnv(config.NewEnv(nil))
-	if !defaults.Discovery || !defaults.UserInfo || defaults.IDTokenLifetime != time.Hour {
+	if defaults.EndSession.Enabled || defaults.EndSession.Confirm != ConfirmUnverified ||
+		!defaults.EndSession.RequireIDTokenHint || !defaults.Discovery || !defaults.UserInfo || defaults.IDTokenLifetime != time.Hour {
 		t.Errorf("the defaults are %+v", defaults)
+	}
+	defaults.EndSession.Confirm = "sometimes"
+	if err := defaults.check(); err == nil {
+		t.Error("an unknown confirmation mode was accepted")
+	}
+}
+
+func TestStateIsAddedToTheRedirect(t *testing.T) {
+	if got := withState("https://rp.example.com/bye?x=1", "a b"); got != "https://rp.example.com/bye?x=1&state=a+b" {
+		t.Errorf("withState gave %s", got)
+	}
+	if got := withState("https://rp.example.com/bye", ""); got != "https://rp.example.com/bye" {
+		t.Errorf("withState without state gave %s", got)
+	}
+}
+
+func TestAHintsAudienceMustBeOneClient(t *testing.T) {
+	for _, test := range []struct {
+		aud  any
+		want string
+	}{
+		{"client", "client"},
+		{[]any{"client"}, "client"},
+		{[]any{"client", "other"}, ""},
+		{[]any{}, ""},
+		{nil, ""},
+		{42.0, ""},
+	} {
+		if got := audienceOf(map[string]any{"aud": test.aud}); got != test.want {
+			t.Errorf("audienceOf(%v) is %q, want %q", test.aud, got, test.want)
+		}
+	}
+}
+
+func TestConfirmationReadsBooleans(t *testing.T) {
+	for value, want := range map[string]Confirm{"": ConfirmUnverified, "true": ConfirmAlways, "FALSE": ConfirmNever, "Always": ConfirmAlways, "never": ConfirmNever, "unverified": ConfirmUnverified} {
+		if got := confirmFrom(value); got != want {
+			t.Errorf("confirmFrom(%q) is %q, want %q", value, got, want)
+		}
 	}
 }

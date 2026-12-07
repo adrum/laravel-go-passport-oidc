@@ -38,7 +38,8 @@ func VerifyIDToken(t testing.TB, c *laraveltest.Client, token, clientID string) 
 }
 
 // IDToken returns an ID token for client about user, with the claims scopes
-// release, as the token endpoint would issue on a refresh.
+// release, as the token endpoint would issue on a refresh. Send it as an
+// id_token_hint to test the end session endpoint.
 func IDToken[U any](t testing.TB, c *laraveltest.Client, client *passport.Client, user *U, scopes ...string) string {
 	t.Helper()
 	ctx := c.Context()

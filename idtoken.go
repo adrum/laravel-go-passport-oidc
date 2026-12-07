@@ -154,7 +154,8 @@ func tokenHash(token string) string {
 // IssueIDToken signs an ID token for client about the user userID, with the
 // claims scopes release, as the token endpoint would for a refresh: without
 // a nonce, auth_time or at_hash. It skips the grants' checks: it's for
-// tests, and for trusted code.
+// tests, such as an id_token_hint for the end session endpoint, and for
+// trusted code.
 func IssueIDToken(ctx context.Context, client *passport.Client, userID int64, scopes ...string) (string, error) {
 	if client == nil {
 		return "", errors.New("passportoidc: IssueIDToken needs a client")

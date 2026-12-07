@@ -1,7 +1,7 @@
 // Package passportoidc is the OpenID Connect layer on Passport for Laravel
 // for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
 // tokens from the token endpoint, claims by scope, discovery, the userinfo
-// endpoint.
+// endpoint, and RP-Initiated Logout.
 //
 // Install it in bootstrap/app.go around the application's Passport, in place
 // of Passport itself:
@@ -23,6 +23,7 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -75,6 +76,7 @@ func (s *Server) Config() *Config {
 //	GET          /.well-known/openid-configuration   bare, discovery
 //	GET          /oauth/jwks                         bare, the signing keys
 //	GET, POST    /oauth/userinfo                     bare, the user's claims
+//	GET, POST    /oauth/logout                       web, RP-Initiated Logout, when enabled
 func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env())
 	for _, change := range o.configure {
@@ -91,6 +93,7 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	server := &Server{config: cfg, appURL: strings.TrimRight(app.Config().App.URL, "/"), claims: o.claimsOf}
 	app.Services(server)
 	app.Migrations(migrations.All...)
+	app.Commands(&SetClient{})
 
 	app.Bare(func(route *routing.Router, _ *config.Config) {
 		if cfg.Discovery {
@@ -104,6 +107,15 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 			route.Post("/oauth/userinfo", o.userInfo)
 		}
 	})
+	if cfg.EndSession.Enabled {
+		app.Web(func(route *routing.Router, _ *config.Config) {
+			route.Get(cfg.EndSession.Path, endSession).Name("oidc.end_session")
+			// A relying party posts here from its own origin, without this
+			// application's CSRF token. The confirmation it may lead to
+			// carries a one-time token of its own instead.
+			route.Post(cfg.EndSession.Path, endSession).Without(middleware.ValidateCSRFToken{})
+		})
+	}
 
 	return nil
 }
