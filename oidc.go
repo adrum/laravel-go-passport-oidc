@@ -1,0 +1,149 @@
+// Package passportoidc is the OpenID Connect layer on Passport for Laravel
+// for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
+// tokens from the token endpoint, and claims by scope.
+//
+// Install it in bootstrap/app.go around the application's Passport, in place
+// of Passport itself:
+//
+//	Packages: []laravel.Package{
+//		passportoidc.New(passport.New[models.User]()),
+//	},
+//
+// A token request whose grant holds the openid scope then answers with an
+// id_token too.
+package passportoidc
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/web"
+
+	passport "github.com/reusserdesign/laravel-go-passport"
+
+	"github.com/reusserdesign/laravel-go-passport-oidc/migrations"
+)
+
+// OIDC is the package, around the Passport of the application's user type U.
+type OIDC[U any] struct {
+	passport  *passport.Passport[U]
+	configure []func(cfg *Config)
+	// config is the settings the last Register read.
+	config Config
+}
+
+// New returns the package, which installs p with OpenID Connect added: its
+// scopes, the nonce, and the hooks that issue ID tokens. Each configure
+// function changes the settings read from the environment.
+func New[U any](p *passport.Passport[U], configure ...func(cfg *Config)) *OIDC[U] {
+	o := &OIDC[U]{passport: p, configure: configure}
+	p.Configure(o.extendPassport)
+
+	return o
+}
+
+// Server is the OpenID Connect layer's state that doesn't depend on the user
+// type.
+type Server struct {
+	config Config
+	appURL string
+	// claims returns the claims of the user userID, or nil when there's no
+	// such user.
+	claims func(ctx context.Context, userID int64) (Claims, error)
+}
+
+// From returns the Server that ctx's application installed.
+func From(ctx context.Context) *Server {
+	return laravel.ServicesOf[*Server](ctx)
+}
+
+// Config returns the settings.
+func (s *Server) Config() *Config {
+	return &s.config
+}
+
+// Register installs Passport and the OpenID Connect layer.
+func (o *OIDC[U]) Register(app *laravel.Registrar) error {
+	cfg := configFromEnv(app.Env())
+	for _, change := range o.configure {
+		change(&cfg)
+	}
+	if err := cfg.check(); err != nil {
+		return err
+	}
+	o.config = cfg
+	if err := o.passport.Register(app); err != nil {
+		return err
+	}
+
+	server := &Server{config: cfg, appURL: strings.TrimRight(app.Config().App.URL, "/"), claims: o.claimsOf}
+	app.Services(server)
+	app.Migrations(migrations.All...)
+
+	return nil
+}
+
+// extendPassport adds OpenID Connect to Passport's settings: the issuer, the
+// scopes, the nonce, and the hooks, keeping hooks already set.
+func (o *OIDC[U]) extendPassport(cfg *passport.Config) {
+	if o.config.Issuer != "" {
+		cfg.Issuer = o.config.Issuer
+	}
+	scopes := slices.Clone(o.config.Scopes)
+	for _, set := range o.config.ClaimSets {
+		scopes = append(scopes, passport.Scope{ID: set.Scope, Description: set.Scope})
+	}
+	for _, scope := range scopes {
+		if _, ok := cfg.Scope(scope.ID); !ok {
+			cfg.Scopes = append(cfg.Scopes, scope)
+		}
+	}
+
+	if !slices.Contains(cfg.Hooks.Parameters, "nonce") {
+		cfg.Hooks.Parameters = append(cfg.Hooks.Parameters, "nonce")
+	}
+	approved, issuing := cfg.Hooks.Approved, cfg.Hooks.Issuing
+	cfg.Hooks.Approved = func(r *web.Request, approval passport.Approval) error {
+		if approved != nil {
+			if err := approved(r, approval); err != nil {
+				return err
+			}
+		}
+
+		return remember(r, approval)
+	}
+	cfg.Hooks.Issuing = func(ctx context.Context, issuance *passport.Issuance) error {
+		if issuing != nil {
+			if err := issuing(ctx, issuance); err != nil {
+				return err
+			}
+		}
+
+		return addIDToken(ctx, issuance)
+	}
+}
+
+// claimsOf returns the claims of the user userID, or nil when Passport can't
+// find them.
+func (o *OIDC[U]) claimsOf(ctx context.Context, userID int64) (Claims, error) {
+	user, err := o.passport.Users().Find(ctx, strconv.FormatInt(userID, 10))
+	if user == nil || err != nil {
+		return nil, err
+	}
+
+	return claimsOf(ctx, user)
+}
+
+// codeLifetime is how long the details of an approval are kept for its code:
+// as long as the longer-lived kind of code.
+func codeLifetime(ctx context.Context) time.Duration {
+	cfg := passport.From(ctx).Config()
+
+	return max(cfg.AuthCodeLifetime, cfg.DeviceCodeLifetime)
+}
+
+var _ laravel.Package = (*OIDC[struct{}])(nil)

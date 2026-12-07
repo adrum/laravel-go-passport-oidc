@@ -1,0 +1,77 @@
+// Package passportoidctest helps an application's tests check the ID tokens
+// its OpenID Connect provider issues, as a relying party
+// would, and make ID tokens to send back, such as an id_token_hint:
+//
+//	tokens := client.Post("/oauth/token", form).AssertOK().JSON[map[string]any]()
+//	claims := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
+//	if claims["email"] != "taylor@example.com" {
+//		t.Errorf("the ID token's email is %v", claims["email"])
+//	}
+package passportoidctest
+
+import (
+	"strconv"
+	"testing"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/laraveltest"
+
+	passport "github.com/reusserdesign/laravel-go-passport"
+	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
+)
+
+// VerifyIDToken checks an ID token as a relying party would, failing the
+// test unless the application's keys signed it, its issuer is the
+// application's, it's current on the test's clock, and, when clientID isn't
+// empty, it's for that client alone. It returns the token's claims.
+func VerifyIDToken(t testing.TB, c *laraveltest.Client, token, clientID string) map[string]any {
+	t.Helper()
+	claims := verify(t, c, token, "ID token")
+	if clientID != "" && (claims["aud"] != clientID || claims["azp"] != clientID) {
+		t.Fatalf("passportoidctest: the ID token is for %v (azp %v), want %s", claims["aud"], claims["azp"], clientID)
+	}
+	if _, ok := claims["sub"].(string); !ok {
+		t.Fatalf("passportoidctest: the ID token has no sub")
+	}
+
+	return claims
+}
+
+// IDToken returns an ID token for client about user, with the claims scopes
+// release, as the token endpoint would issue on a refresh.
+func IDToken[U any](t testing.TB, c *laraveltest.Client, client *passport.Client, user *U, scopes ...string) string {
+	t.Helper()
+	ctx := c.Context()
+	key := auth.ID(auth.WithUser(ctx, user))
+	userID, err := strconv.ParseInt(key, 10, 64)
+	if err != nil {
+		t.Fatalf("passportoidctest: the user's ID %q isn't an integer, which Passport needs", key)
+	}
+	token, err := passportoidc.IssueIDToken(ctx, client, userID, scopes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return token
+}
+
+func verify(t testing.TB, c *laraveltest.Client, token, kind string) map[string]any {
+	t.Helper()
+	server := passport.From(c.Context())
+	keys, err := server.Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, ok := keys.Verify(token, c.Now().Unix())
+	if !ok {
+		t.Fatalf("passportoidctest: the %s isn't signed by the application's keys, or has expired: %s", kind, token)
+	}
+	if claims["iss"] != server.Issuer() {
+		t.Fatalf("passportoidctest: the %s's issuer is %v, want %s", kind, claims["iss"], server.Issuer())
+	}
+	if _, ok := claims["iat"].(float64); !ok {
+		t.Fatalf("passportoidctest: the %s has no iat", kind)
+	}
+
+	return claims
+}
