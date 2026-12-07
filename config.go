@@ -3,6 +3,7 @@ package passportoidc
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -19,9 +20,9 @@ import (
 //		cfg.ClaimSets = append(cfg.ClaimSets, passportoidc.ClaimSet{Scope: "company", Claims: []string{"company_name"}})
 //	})
 type Config struct {
-	// Issuer is what this provider calls itself: the iss of every ID token
-	// and access token, the issuer discovery names, and the one an
-	// id_token_hint must carry. OIDC_ISSUER sets it, replacing
+	// Issuer is what this provider calls itself: the iss of every ID token,
+	// access token and logout token, the issuer discovery names, and the one
+	// an id_token_hint must carry. OIDC_ISSUER sets it, replacing
 	// PASSPORT_ISSUER; when both are empty, it's APP_URL. It never comes
 	// from the request, so a proxy that changes the scheme or host can't
 	// make the provider disagree with itself.
@@ -52,7 +53,8 @@ type Config struct {
 	// OIDC_USERINFO sets it; it's on unless set.
 	UserInfo bool
 
-	EndSession EndSessionConfig
+	EndSession        EndSessionConfig
+	BackchannelLogout BackchannelLogoutConfig
 }
 
 // EndSessionConfig is RP-Initiated Logout: an end session endpoint where a
@@ -93,6 +95,46 @@ const (
 	ConfirmNever Confirm = "never"
 )
 
+// BackchannelLogoutConfig is Back-Channel Logout: when a session ends, the
+// relying parties that took part in it are told with a signed logout token,
+// posted server to server.
+type BackchannelLogoutConfig struct {
+	// Enabled sends logout tokens, puts a sid claim in ID tokens, and says
+	// so in discovery. OIDC_BACKCHANNEL_LOGOUT sets it; it's off unless set.
+	Enabled bool
+	// IncludeSubject adds the user's sub to logout tokens, beside sid.
+	// OIDC_BACKCHANNEL_LOGOUT_INCLUDE_SUBJECT sets it; it's on unless set.
+	IncludeSubject bool
+	// Queue is the queue logout tokens are sent from:
+	// OIDC_BACKCHANNEL_LOGOUT_QUEUE, the default queue unless set.
+	Queue string
+	// Timeout is how long to wait on a relying party:
+	// OIDC_BACKCHANNEL_LOGOUT_TIMEOUT seconds, 5 unless set.
+	Timeout time.Duration
+	// TokenTTL is how long a logout token is valid:
+	// OIDC_BACKCHANNEL_LOGOUT_TOKEN_TTL seconds, 120 unless set. It must
+	// outlast the delivery retries, the last of which starts 65 seconds
+	// after the logout, since every retry sends the same token.
+	TokenTTL time.Duration
+	// AllowPrivateHosts lets logout tokens go to loopback, private and other
+	// non-public addresses, such as in local development.
+	// OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS sets it; it's off unless
+	// set, since the provider would otherwise post wherever a client's
+	// registration points from inside its own network.
+	AllowPrivateHosts bool
+	// Transport is the transport logout tokens are sent through, such as one
+	// that trusts a private certificate authority. Its dialer is replaced
+	// with one that refuses non-public addresses, unless AllowPrivateHosts
+	// is set, and its proxy is dropped. Nil uses a clone of
+	// http.DefaultTransport.
+	Transport *http.Transport
+}
+
+// retrySchedule is the wait before each retry of a logout token's delivery.
+// It spreads out, so relying parties that went down together aren't all
+// retried at once.
+var retrySchedule = []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}
+
 // StandardScopes describes openid and the standard claim scopes.
 func StandardScopes() []passport.Scope {
 	return []passport.Scope{
@@ -118,6 +160,14 @@ func configFromEnv(env *config.Env) Config {
 			Confirm:            confirmFrom(env.String("OIDC_END_SESSION_CONFIRM", "")),
 			RequireIDTokenHint: env.Bool("OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT", true),
 			DefaultRedirect:    env.String("OIDC_END_SESSION_DEFAULT_REDIRECT", "/"),
+		},
+		BackchannelLogout: BackchannelLogoutConfig{
+			Enabled:           env.Bool("OIDC_BACKCHANNEL_LOGOUT", false),
+			IncludeSubject:    env.Bool("OIDC_BACKCHANNEL_LOGOUT_INCLUDE_SUBJECT", true),
+			Queue:             env.String("OIDC_BACKCHANNEL_LOGOUT_QUEUE", ""),
+			Timeout:           time.Duration(max(env.Int("OIDC_BACKCHANNEL_LOGOUT_TIMEOUT", 5), 1)) * time.Second,
+			TokenTTL:          time.Duration(max(env.Int("OIDC_BACKCHANNEL_LOGOUT_TOKEN_TTL", 120), 1)) * time.Second,
+			AllowPrivateHosts: env.Bool("OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS", false),
 		},
 	}
 }

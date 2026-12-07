@@ -27,15 +27,18 @@ type authorization struct {
 	// ID is the code's record ID, the hash of the code.
 	ID string `json:"id"`
 	// Nonce is the authorization request's, which the ID token repeats.
-	Nonce     *string    `json:"nonce"`
+	Nonce *string `json:"nonce"`
+	// SessionID is the sid of the user's session, kept when back-channel
+	// logout is on.
+	SessionID *string    `json:"session_id"`
 	AuthTime  *time.Time `json:"auth_time"`
 	ExpiresAt time.Time  `json:"expires_at"`
 }
 
 func (authorization) TableName() string { return "oidc_authorizations" }
 
-// remember keeps what an ID token for an approval will need: the nonce, and
-// when the user signed in. It's Passport's Approved hook.
+// remember keeps what an ID token for an approval will need: the nonce, the
+// session's sid, and when the user signed in. It's Passport's Approved hook.
 func remember(r *web.Request, approval passport.Approval) error {
 	if !slices.Contains(approval.Scopes, ScopeOpenID) {
 		return nil
@@ -47,9 +50,16 @@ func remember(r *web.Request, approval passport.Approval) error {
 		AuthTime:  &authTime,
 		ExpiresAt: date.Now(r).Add(codeLifetime(r)),
 	}
-	// A device never visits the authorization endpoint, so it sends no nonce.
-	if nonce := approval.Parameters["nonce"]; nonce != "" && approval.GrantType == "authorization_code" {
-		record.Nonce = &nonce
+	// A device never visits the authorization endpoint, so it sends no nonce,
+	// and its session is the browser's that approved it rather than its own:
+	// its ID token names neither.
+	if approval.GrantType == "authorization_code" {
+		if nonce := approval.Parameters["nonce"]; nonce != "" {
+			record.Nonce = &nonce
+		}
+		if From(r).config.BackchannelLogout.Enabled {
+			record.SessionID = &session.ID
+		}
 	}
 
 	return model.Create(r, &record)
@@ -69,6 +79,7 @@ func addIDToken(ctx context.Context, issuance *passport.Issuance) error {
 		}
 		if record != nil {
 			details.nonce = record.Nonce
+			details.sessionID = record.SessionID
 			details.authTime = record.AuthTime
 		}
 	}
@@ -77,6 +88,12 @@ func addIDToken(ctx context.Context, issuance *passport.Issuance) error {
 		return err
 	}
 	issuance.Response["id_token"] = token
+
+	// Recorded now rather than at approval: this is when the client holds an
+	// ID token for the session, and so has something to log out of.
+	if details.sessionID != nil && From(ctx).config.BackchannelLogout.Enabled {
+		return rememberClient(ctx, *details.sessionID, issuance.Client.ID.String())
+	}
 
 	return nil
 }
@@ -101,6 +118,7 @@ func takeAuthorization(ctx context.Context, codeID string) (*authorization, erro
 type idTokenDetails struct {
 	accessToken string
 	nonce       *string
+	sessionID   *string
 	authTime    *time.Time
 }
 
@@ -139,6 +157,9 @@ func (s *Server) idToken(ctx context.Context, client *passport.Client, userID in
 	if details.nonce != nil {
 		claims["nonce"] = *details.nonce
 	}
+	if details.sessionID != nil {
+		claims["sid"] = *details.sessionID
+	}
 
 	return keys.Sign(claims)
 }
@@ -153,7 +174,7 @@ func tokenHash(token string) string {
 
 // IssueIDToken signs an ID token for client about the user userID, with the
 // claims scopes release, as the token endpoint would for a refresh: without
-// a nonce, auth_time or at_hash. It skips the grants' checks: it's for
+// a nonce, sid, auth_time or at_hash. It skips the grants' checks: it's for
 // tests, such as an id_token_hint for the end session endpoint, and for
 // trusted code.
 func IssueIDToken(ctx context.Context, client *passport.Client, userID int64, scopes ...string) (string, error) {

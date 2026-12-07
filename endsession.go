@@ -66,7 +66,7 @@ func endSession(r *web.Request) *web.Response {
 		return askToConfirm(r, request, clientID)
 	}
 
-	if err := logout(r); err != nil {
+	if err := Logout(r); err != nil {
 		return web.Fail(err)
 	}
 
@@ -270,18 +270,4 @@ func withState(uri, state string) string {
 	parsed.RawQuery = query + url.Values{"state": {state}}.Encode()
 
 	return parsed.String()
-}
-
-// logout signs the user out, as auth.Logout does, and starts a guest's
-// session afresh too.
-func logout(r *web.Request) error {
-	if auth.Check(r) {
-		return auth.Logout(r)
-	}
-	if r.HasSession() {
-		r.Session().Invalidate()
-		r.Session().RegenerateToken()
-	}
-
-	return nil
 }

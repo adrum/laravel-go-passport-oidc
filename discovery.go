@@ -25,6 +25,12 @@ func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
 	if s.config.EndSession.Enabled {
 		metadata["end_session_endpoint"] = s.appURL + s.config.EndSession.Path
 	}
+	if s.config.BackchannelLogout.Enabled {
+		metadata["backchannel_logout_supported"] = true
+		// Every logout token carries a sid, which lets a relying party end
+		// only the session that ended, rather than every session of the user.
+		metadata["backchannel_logout_session_supported"] = true
+	}
 
 	return metadata
 }

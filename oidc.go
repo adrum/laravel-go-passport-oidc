@@ -1,7 +1,7 @@
 // Package passportoidc is the OpenID Connect layer on Passport for Laravel
 // for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
 // tokens from the token endpoint, claims by scope, discovery, the userinfo
-// endpoint, and RP-Initiated Logout.
+// endpoint, RP-Initiated Logout, and Back-Channel Logout.
 //
 // Install it in bootstrap/app.go around the application's Passport, in place
 // of Passport itself:
@@ -16,15 +16,18 @@ package passportoidc
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
+	"go.laravel.com/schedule"
 	"go.laravel.com/web"
 
 	passport "github.com/reusserdesign/laravel-go-passport"
@@ -58,6 +61,8 @@ type Server struct {
 	// claims returns the claims of the user userID, or nil when there's no
 	// such user.
 	claims func(ctx context.Context, userID int64) (Claims, error)
+	// transport sends logout tokens.
+	transport func() http.RoundTripper
 }
 
 // From returns the Server that ctx's application installed.
@@ -91,9 +96,14 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	}
 
 	server := &Server{config: cfg, appURL: strings.TrimRight(app.Config().App.URL, "/"), claims: o.claimsOf}
+	server.transport = sync.OnceValue(func() http.RoundTripper { return logoutTransport(&server.config.BackchannelLogout) })
 	app.Services(server)
 	app.Migrations(migrations.All...)
-	app.Commands(&SetClient{})
+	app.Jobs(SendLogoutToken{})
+	app.Commands(&Prune{}, &SetClient{})
+	app.Schedule(func(_ context.Context, s *schedule.Schedule) {
+		s.Command("oidc:prune").Daily()
+	})
 
 	app.Bare(func(route *routing.Router, _ *config.Config) {
 		if cfg.Discovery {

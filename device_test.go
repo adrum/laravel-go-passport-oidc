@@ -8,11 +8,12 @@ import (
 	"go.laravel.com/model"
 
 	passport "github.com/reusserdesign/laravel-go-passport"
+	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
 	"github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
 )
 
 func TestADeviceGetsAnIDTokenOnceItsUserApproves(t *testing.T) {
-	client := newApp(t, nil)
+	client := newApp(t, func(cfg *passportoidc.Config) { cfg.BackchannelLogout.Enabled = true })
 	user := taylor(t, client)
 	signIn(t, client, user)
 	signedInAt := client.Now().Unix()
@@ -44,10 +45,12 @@ func TestADeviceGetsAnIDTokenOnceItsUserApproves(t *testing.T) {
 	if claims["auth_time"] != float64(signedInAt) {
 		t.Errorf("auth_time is %v, want when the approving user signed in, %d", claims["auth_time"], signedInAt)
 	}
-	// The device never visited the authorization endpoint.
-	for _, name := range []string{"nonce"} {
+	// The device never visited the authorization endpoint, and its session
+	// isn't the browser's that approved it.
+	for _, name := range []string{"nonce", "sid"} {
 		if _, ok := claims[name]; ok {
 			t.Errorf("the device's ID token has %s", name)
 		}
 	}
+	client.AssertDatabaseCount("oidc_session_clients", 0)
 }

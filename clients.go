@@ -20,15 +20,21 @@ import (
 
 // ClientSettings are a client's OpenID Connect logout registration, which
 // Passport's clients don't have: where the end session endpoint may send the
-// user back to.
+// user back to, and where its logout tokens go.
 type ClientSettings struct {
 	// ID is the Passport client's ID.
 	ID uuid.UUID `json:"id"`
 	// PostLogoutRedirectURIs are where the end session endpoint may send the
 	// user after logging out, compared exactly.
 	PostLogoutRedirectURIs db.JSON[[]string] `json:"post_logout_redirect_uris" db:"post_logout_redirect_uris"`
-	CreatedAt              time.Time         `json:"created_at"`
-	UpdatedAt              time.Time         `json:"updated_at"`
+	// BackchannelLogoutURI is where logout tokens are posted: an https URL
+	// without a fragment.
+	BackchannelLogoutURI *string `json:"backchannel_logout_uri" db:"backchannel_logout_uri"`
+	// BackchannelLogoutSessionRequired records that the client needs a sid in
+	// its logout tokens, which every logout token has.
+	BackchannelLogoutSessionRequired bool      `json:"backchannel_logout_session_required" db:"backchannel_logout_session_required"`
+	CreatedAt                        time.Time `json:"created_at"`
+	UpdatedAt                        time.Time `json:"updated_at"`
 }
 
 func (ClientSettings) TableName() string { return "oidc_clients" }
@@ -66,6 +72,11 @@ func SaveClientSettings(ctx context.Context, settings *ClientSettings) error {
 			return err
 		}
 	}
+	if settings.BackchannelLogoutURI != nil {
+		if err := checkLogoutURI(*settings.BackchannelLogoutURI); err != nil {
+			return err
+		}
+	}
 	if settings.PostLogoutRedirectURIs.V == nil {
 		settings.PostLogoutRedirectURIs = db.NewJSON([]string{})
 	}
@@ -88,6 +99,17 @@ func checkRedirectURI(uri string) error {
 	return nil
 }
 
+// checkLogoutURI checks a back-channel logout URI: an https URL without a
+// fragment (Back-Channel Logout section 2.2).
+func checkLogoutURI(uri string) error {
+	parsed, err := url.Parse(uri)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || strings.Contains(uri, "#") {
+		return fmt.Errorf("passportoidc: the back-channel logout URI %q must be an https URL without a fragment", uri)
+	}
+
+	return nil
+}
+
 // postLogoutRedirectAllowed reports whether client registered uri, by exact
 // comparison (RP-Initiated Logout section 2): no normalizing and no prefixes,
 // which would let https://rp.example.com.attacker.test through.
@@ -104,11 +126,13 @@ func postLogoutRedirectAllowed(ctx context.Context, clientID, uri string) (bool,
 	return slices.Contains(settings.PostLogoutRedirectURIs.V, uri), nil
 }
 
-// SetClient is oidc:client, which sets where a client's users may return to
-// after logging out.
+// SetClient is oidc:client, which sets a client's logout registration.
 type SetClient struct {
 	client            string
 	redirects         listFlag
+	logoutURI         string
+	sessionRequired   bool
+	clearLogoutURI    bool
 	clearRedirectURIs bool
 }
 
@@ -119,13 +143,16 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 func (*SetClient) Name() string { return "oidc:client" }
 func (*SetClient) Description() string {
-	return "Set where a client's users may return after logging out"
+	return "Set where a client's users return after logging out, and where its logout tokens go"
 }
 
 func (c *SetClient) Flags(f *flag.FlagSet) {
 	f.StringVar(&c.client, "client", "", "The client's ID")
 	f.Var(&c.redirects, "post-logout-redirect-uri", "A URI the end session endpoint may send users to. Repeat for several.")
+	f.StringVar(&c.logoutURI, "backchannel-logout-uri", "", "The https URL logout tokens are posted to")
+	f.BoolVar(&c.sessionRequired, "backchannel-logout-session-required", false, "The client needs a sid in its logout tokens")
 	f.BoolVar(&c.clearRedirectURIs, "clear-post-logout-redirect-uris", false, "Remove the client's post-logout redirect URIs")
+	f.BoolVar(&c.clearLogoutURI, "clear-backchannel-logout-uri", false, "Remove the client's back-channel logout URI")
 }
 
 func (c *SetClient) Run(ctx context.Context, out *console.Console) error {
@@ -151,6 +178,13 @@ func (c *SetClient) Run(ctx context.Context, out *console.Console) error {
 			settings.PostLogoutRedirectURIs.V = append(settings.PostLogoutRedirectURIs.V, uri)
 		}
 	}
+	if c.clearLogoutURI {
+		settings.BackchannelLogoutURI = nil
+	}
+	if c.logoutURI != "" {
+		settings.BackchannelLogoutURI = &c.logoutURI
+	}
+	settings.BackchannelLogoutSessionRequired = c.sessionRequired
 	if err := SaveClientSettings(ctx, settings); err != nil {
 		return err
 	}
@@ -158,7 +192,17 @@ func (c *SetClient) Run(ctx context.Context, out *console.Console) error {
 	out.Success("The client's logout settings are saved.")
 	out.Table([]string{"Setting", "Value"}, [][]string{
 		{"post_logout_redirect_uris", strings.Join(settings.PostLogoutRedirectURIs.V, " ")},
+		{"backchannel_logout_uri", deref(settings.BackchannelLogoutURI)},
+		{"backchannel_logout_session_required", fmt.Sprint(settings.BackchannelLogoutSessionRequired)},
 	})
 
 	return nil
+}
+
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+
+	return *value
 }

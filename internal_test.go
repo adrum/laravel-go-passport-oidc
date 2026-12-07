@@ -2,6 +2,7 @@ package passportoidc
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -76,13 +77,19 @@ func TestClaimSetsCantReplaceStandardScopes(t *testing.T) {
 
 func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	cfg := configFromEnv(config.NewEnv(map[string]string{
-		"OIDC_ISSUER":                            "https://id.example.com",
-		"OIDC_ID_TOKEN_MINUTES":                  "15",
-		"OIDC_END_SESSION":                       "true",
-		"OIDC_END_SESSION_PATH":                  "/logout/oidc",
-		"OIDC_END_SESSION_CONFIRM":               "false",
-		"OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT": "false",
-		"OIDC_END_SESSION_DEFAULT_REDIRECT":      "/bye",
+		"OIDC_ISSUER":                                 "https://id.example.com",
+		"OIDC_ID_TOKEN_MINUTES":                       "15",
+		"OIDC_END_SESSION":                            "true",
+		"OIDC_END_SESSION_PATH":                       "/logout/oidc",
+		"OIDC_END_SESSION_CONFIRM":                    "false",
+		"OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT":      "false",
+		"OIDC_END_SESSION_DEFAULT_REDIRECT":           "/bye",
+		"OIDC_BACKCHANNEL_LOGOUT":                     "true",
+		"OIDC_BACKCHANNEL_LOGOUT_INCLUDE_SUBJECT":     "false",
+		"OIDC_BACKCHANNEL_LOGOUT_QUEUE":               "logout",
+		"OIDC_BACKCHANNEL_LOGOUT_TIMEOUT":             "3",
+		"OIDC_BACKCHANNEL_LOGOUT_TOKEN_TTL":           "300",
+		"OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS": "true",
 	}))
 
 	if cfg.Issuer != "https://id.example.com" || cfg.IDTokenLifetime != 15*time.Minute {
@@ -92,18 +99,64 @@ func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	if !end.Enabled || end.Path != "/logout/oidc" || end.Confirm != ConfirmNever || end.RequireIDTokenHint || end.DefaultRedirect != "/bye" {
 		t.Errorf("the end session settings are %+v", end)
 	}
+	back := cfg.BackchannelLogout
+	if !back.Enabled || back.IncludeSubject || back.Queue != "logout" || back.Timeout != 3*time.Second || back.TokenTTL != 5*time.Minute || !back.AllowPrivateHosts {
+		t.Errorf("the back-channel settings are %+v", back)
+	}
 	if err := cfg.check(); err != nil {
 		t.Error(err)
 	}
 
 	defaults := configFromEnv(config.NewEnv(nil))
-	if defaults.EndSession.Enabled || defaults.EndSession.Confirm != ConfirmUnverified ||
+	if defaults.EndSession.Enabled || defaults.BackchannelLogout.Enabled || defaults.EndSession.Confirm != ConfirmUnverified ||
 		!defaults.EndSession.RequireIDTokenHint || !defaults.Discovery || !defaults.UserInfo || defaults.IDTokenLifetime != time.Hour {
 		t.Errorf("the defaults are %+v", defaults)
 	}
 	defaults.EndSession.Confirm = "sometimes"
 	if err := defaults.check(); err == nil {
 		t.Error("an unknown confirmation mode was accepted")
+	}
+}
+
+func TestOnlyPublicAddressesTakeLogoutTokens(t *testing.T) {
+	for address, public := range map[string]bool{
+		"93.184.216.34":   true,
+		"2606:4700::1111": true,
+		"127.0.0.1":       false,
+		"10.0.0.5":        false,
+		"172.16.0.1":      false,
+		"192.168.1.1":     false,
+		"169.254.169.254": false,
+		"100.64.0.1":      false,
+		"0.0.0.0":         false,
+		"::1":             false,
+		"fe80::1":         false,
+		"fc00::1":         false,
+		"::ffff:10.0.0.1": false,
+		"224.0.0.1":       false,
+		"198.18.0.1":      false,
+	} {
+		if got := publicAddress(netip.MustParseAddr(address)); got != public {
+			t.Errorf("publicAddress(%s) is %v, want %v", address, got, public)
+		}
+	}
+	if err := refusePrivate("tcp", "127.0.0.1:443", nil); err != errPrivateAddress {
+		t.Errorf("dialing loopback gave %v", err)
+	}
+	if err := refusePrivate("tcp", "93.184.216.34:443", nil); err != nil {
+		t.Errorf("dialing a public address gave %v", err)
+	}
+}
+
+func TestTheDefaultPruneKeepsTwiceTheSessionLifetime(t *testing.T) {
+	if got := defaultPruneHours(120 * time.Minute); got != 4 {
+		t.Errorf("a two-hour session keeps records %d hours", got)
+	}
+	if got := defaultPruneHours(90 * time.Minute); got != 4 {
+		t.Errorf("a ninety-minute session keeps records %d hours", got)
+	}
+	if got := defaultPruneHours(0); got != 2 {
+		t.Errorf("no lifetime keeps records %d hours", got)
 	}
 }
 

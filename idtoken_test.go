@@ -204,7 +204,7 @@ func TestEachCodeKeepsItsOwnNonce(t *testing.T) {
 }
 
 func TestARefreshIssuesAnIDTokenWithoutTheNonce(t *testing.T) {
-	client := newApp(t, nil)
+	client := newApp(t, func(cfg *passportoidc.Config) { cfg.BackchannelLogout.Enabled = true })
 	user := taylor(t, client)
 	clientID, tokens := connect(t, client, user, "openid email")
 	first := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
@@ -218,8 +218,9 @@ func TestARefreshIssuesAnIDTokenWithoutTheNonce(t *testing.T) {
 	if claims["at_hash"] != atHash(refreshed["access_token"].(string)) {
 		t.Error("the refreshed ID token's at_hash isn't the new access token's")
 	}
-	// Section 12.2: no nonce.
-	for _, name := range []string{"nonce", "auth_time"} {
+	// Section 12.2: no nonce. And no sid, since the session it would name
+	// may be long gone.
+	for _, name := range []string{"nonce", "sid", "auth_time"} {
 		if _, ok := claims[name]; ok {
 			t.Errorf("the refreshed ID token has %s", name)
 		}

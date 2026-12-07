@@ -1,5 +1,5 @@
 // Package passportoidctest helps an application's tests check the ID tokens
-// its OpenID Connect provider issues, as a relying party
+// and logout tokens its OpenID Connect provider issues, as a relying party
 // would, and make ID tokens to send back, such as an id_token_hint:
 //
 //	tokens := client.Post("/oauth/token", form).AssertOK().JSON[map[string]any]()
@@ -32,6 +32,35 @@ func VerifyIDToken(t testing.TB, c *laraveltest.Client, token, clientID string) 
 	}
 	if _, ok := claims["sub"].(string); !ok {
 		t.Fatalf("passportoidctest: the ID token has no sub")
+	}
+
+	return claims
+}
+
+// VerifyLogoutToken checks a logout token as a relying party would (OpenID
+// Connect Back-Channel Logout section 2.6), failing the test unless the
+// application's keys signed it, its issuer is the application's, it's
+// current, it's for clientID when that isn't empty, it names the logout
+// event, it has a sub or a sid, and it has no nonce. It returns the token's
+// claims.
+func VerifyLogoutToken(t testing.TB, c *laraveltest.Client, token, clientID string) map[string]any {
+	t.Helper()
+	claims := verify(t, c, token, "logout token")
+	if clientID != "" && claims["aud"] != clientID {
+		t.Fatalf("passportoidctest: the logout token is for %v, want %s", claims["aud"], clientID)
+	}
+	events, _ := claims["events"].(map[string]any)
+	if _, ok := events[passportoidc.LogoutEvent].(map[string]any); !ok {
+		t.Fatalf("passportoidctest: the logout token's events are %v, without the logout event", claims["events"])
+	}
+	if claims["sub"] == nil && claims["sid"] == nil {
+		t.Fatal("passportoidctest: the logout token has neither a sub nor a sid")
+	}
+	if _, ok := claims["nonce"]; ok {
+		t.Fatal("passportoidctest: the logout token has a nonce, which only ID tokens may have")
+	}
+	if _, ok := claims["jti"].(string); !ok {
+		t.Fatal("passportoidctest: the logout token has no jti")
 	}
 
 	return claims

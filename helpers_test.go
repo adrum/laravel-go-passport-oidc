@@ -124,6 +124,7 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 			Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
 				route.Post("/login", logIn)
+				route.Post("/logout", logOut)
 				route.Get("/home", func(r *web.Request) *web.Response {
 					if user := r.User[User](); user != nil {
 						return web.Text("Hello, " + user.Name)
@@ -151,6 +152,14 @@ func logIn(r *web.Request) *web.Response {
 	passportoidc.Authenticated(r)
 
 	return web.Text("Signed in")
+}
+
+func logOut(r *web.Request) *web.Response {
+	if err := passportoidc.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Text("Signed out")
 }
 
 func createUser(t testing.TB, client *laraveltest.Client, user User) *User {

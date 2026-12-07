@@ -23,6 +23,7 @@ func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
 		AssertJSONPath("code_challenge_methods_supported", []string{"S256"}).
 		AssertJSONPath("request_uri_parameter_supported", false).
 		AssertJSONMissingPath("end_session_endpoint").
+		AssertJSONMissingPath("backchannel_logout_supported").
 		JSON[map[string]any]()
 
 	scopes := toStrings(metadata["scopes_supported"])
@@ -45,10 +46,13 @@ func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
 func TestDiscoveryNamesLogoutOnceEnabled(t *testing.T) {
 	client := newApp(t, func(cfg *passportoidc.Config) {
 		cfg.EndSession.Enabled = true
+		cfg.BackchannelLogout.Enabled = true
 	})
 
 	client.Get("/.well-known/openid-configuration").AssertOK().
-		AssertJSONPath("end_session_endpoint", "http://localhost/oauth/logout")
+		AssertJSONPath("end_session_endpoint", "http://localhost/oauth/logout").
+		AssertJSONPath("backchannel_logout_supported", true).
+		AssertJSONPath("backchannel_logout_session_supported", true)
 }
 
 func TestTheJWKSIsPassports(t *testing.T) {

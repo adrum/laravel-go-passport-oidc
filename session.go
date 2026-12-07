@@ -3,6 +3,7 @@ package passportoidc
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log/slog"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
@@ -76,4 +77,40 @@ func randomBytes(n int) []byte {
 	_, _ = rand.Read(b)
 
 	return b
+}
+
+// Logout signs the user out, as auth.Logout does, then tells the relying
+// parties that took part in their session, when back-channel logout is on.
+// Use it in place of auth.Logout in the application's own logout handler,
+// so signing out there signs the user out of those relying parties too:
+//
+//	func Logout(r *web.Request) *web.Response {
+//		if err := passportoidc.Logout(r); err != nil {
+//			return web.Fail(err)
+//		}
+//
+//		return web.Redirect("/")
+//	}
+//
+// The session ends whatever happens next. A relying party that can't be
+// told is logged and retried from the queue, rather than failing the logout.
+func Logout(r *web.Request) error {
+	var ended opSession
+	if r.HasSession() {
+		// Read before the session is invalidated, which forgets it.
+		ended, _ = r.Session().Value[opSession](sessionKey)
+	}
+	if auth.Check(r) {
+		if err := auth.Logout(r); err != nil {
+			return err
+		}
+	} else if r.HasSession() {
+		r.Session().Invalidate()
+		r.Session().RegenerateToken()
+	}
+	if err := notify(r, ended.ID, ended.UserID); err != nil {
+		slog.WarnContext(r, "oidc: back-channel logout couldn't be queued", "error", err)
+	}
+
+	return nil
 }
