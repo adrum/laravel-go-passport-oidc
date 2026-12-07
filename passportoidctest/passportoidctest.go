@@ -16,8 +16,8 @@ import (
 	"go.laravel.com/auth"
 	"go.laravel.com/laraveltest"
 
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
 	passport "github.com/reusserdesign/laravel-go-passport"
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
 )
 
 // VerifyIDToken checks an ID token as a relying party would, failing the

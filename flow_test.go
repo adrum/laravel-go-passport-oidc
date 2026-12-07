@@ -8,9 +8,9 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/httpclienttest"
 
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
+	"github.com/adrum/laravel-go-passport-oidc/passportoidctest"
 	passport "github.com/reusserdesign/laravel-go-passport"
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
-	"github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
 )
 
 // A relying party's whole life with the provider: discovery, sign-in, the

@@ -24,8 +24,8 @@ import (
 	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
 	passport "github.com/reusserdesign/laravel-go-passport"
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
 )
 
 // The PKCE pair from RFC 7636, appendix B.

@@ -13,9 +13,9 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
+	"github.com/adrum/laravel-go-passport-oidc/passportoidctest"
 	passport "github.com/reusserdesign/laravel-go-passport"
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
-	"github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
 )
 
 func atHash(token string) string {

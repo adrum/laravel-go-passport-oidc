@@ -7,7 +7,7 @@ ID tokens are RS256 JWTs signed with Passport's keys, whose `kid` is the key's J
 ## Install
 
 ```shell
-go get github.com/reusserdesign/laravel-go-passport-oidc
+go get github.com/adrum/laravel-go-passport-oidc
 ```
 
 In `bootstrap/app.go`, install it around the application's Passport, in place of Passport itself:
@@ -15,7 +15,7 @@ In `bootstrap/app.go`, install it around the application's Passport, in place of
 ```go
 import (
 	passport "github.com/reusserdesign/laravel-go-passport"
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
 )
 
 Packages: []laravel.Package{
@@ -194,7 +194,7 @@ The session's sid is random, not the session's ID, which is its cookie, and it l
 Package `passportoidctest` checks tokens as a relying party would, and makes ID tokens to send back:
 
 ```go
-import "github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
+import "github.com/adrum/laravel-go-passport-oidc/passportoidctest"
 
 claims := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
 hint := passportoidctest.IDToken(t, client, oauthClient, user, "openid")

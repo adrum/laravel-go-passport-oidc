@@ -1,4 +1,4 @@
-module github.com/reusserdesign/laravel-go-passport-oidc
+module github.com/adrum/laravel-go-passport-oidc
 
 go 1.27
 

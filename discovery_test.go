@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
 )
 
 func TestDiscoveryMergesPassportsMetadata(t *testing.T) {

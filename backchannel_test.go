@@ -13,8 +13,8 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
-	"github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
+	"github.com/adrum/laravel-go-passport-oidc/passportoidctest"
 )
 
 const logoutURI = "https://rp.example.com/backchannel-logout"

@@ -32,7 +32,7 @@ import (
 
 	passport "github.com/reusserdesign/laravel-go-passport"
 
-	"github.com/reusserdesign/laravel-go-passport-oidc/migrations"
+	"github.com/adrum/laravel-go-passport-oidc/migrations"
 )
 
 // OIDC is the package, around the Passport of the application's user type U.

@@ -5,7 +5,7 @@ import (
 
 	"go.laravel.com/db"
 
-	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
+	passportoidc "github.com/adrum/laravel-go-passport-oidc"
 )
 
 func TestLogoutURIsMustBeHTTPS(t *testing.T) {
