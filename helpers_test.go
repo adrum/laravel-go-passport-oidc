@@ -260,3 +260,13 @@ func connect(t testing.TB, client *laraveltest.Client, user *User, scope string)
 
 	return clientID, tokens
 }
+
+// laraveltestEnv sets environment variables, given as names and values.
+func laraveltestEnv(pairs ...string) laraveltest.Option {
+	vars := map[string]string{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		vars[pairs[i]] = pairs[i+1]
+	}
+
+	return laraveltest.Env(vars)
+}

@@ -1,0 +1,40 @@
+package passportoidc
+
+import (
+	"context"
+
+	"go.laravel.com/web"
+
+	passport "github.com/reusserdesign/laravel-go-passport"
+)
+
+// ProviderMetadata returns the OpenID Provider Metadata (OpenID Connect
+// Discovery 1.0 section 3): the authorization server metadata of ctx's
+// Passport, with what OpenID Connect adds.
+func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
+	metadata := passport.From(ctx).AuthorizationServerMetadata()
+	metadata["subject_types_supported"] = []string{"public"}
+	metadata["id_token_signing_alg_values_supported"] = []string{"RS256"}
+	metadata["claims_supported"] = supportedClaims(s.config.claimSets())
+	// Discovery defaults these to true, and the provider supports neither.
+	metadata["request_parameter_supported"] = false
+	metadata["request_uri_parameter_supported"] = false
+
+	return metadata
+}
+
+// showConfiguration answers GET /.well-known/openid-configuration.
+func showConfiguration(r *web.Request) *web.Response {
+	return web.JSON(From(r).ProviderMetadata(r))
+}
+
+// showJWKS answers GET /oauth/jwks with the keys that sign ID tokens, the
+// same as Passport's /.well-known/jwks.json.
+func showJWKS(r *web.Request) *web.Response {
+	keys, err := passport.From(r).Keys()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(keys.JWKS())
+}

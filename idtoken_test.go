@@ -77,7 +77,7 @@ func TestTheIDTokenHeaderNamesTheJWKSKey(t *testing.T) {
 	if !strings.Contains(string(header), `"kid":"`+keys.KID()+`"`) || !strings.Contains(string(header), `"alg":"RS256"`) {
 		t.Errorf("the header is %s, want RS256 and the key's ID", header)
 	}
-	client.Get("/.well-known/jwks.json").AssertOK().AssertJSONPath("keys.0.kid", keys.KID())
+	client.Get("/oauth/jwks").AssertOK().AssertJSONPath("keys.0.kid", keys.KID())
 }
 
 func TestEachScopeReleasesItsClaims(t *testing.T) {
@@ -143,9 +143,9 @@ func TestCustomClaimSetsAddScopes(t *testing.T) {
 	if claims["company_name"] != "Laravel" {
 		t.Errorf("company releases company_name %v", claims["company_name"])
 	}
-	metadata := client.Get("/.well-known/oauth-authorization-server").AssertOK().JSON[map[string]any]()
-	if !slices.Contains(toStrings(metadata["scopes_supported"]), "company") {
-		t.Errorf("Passport's metadata doesn't name the company scope: %v", metadata)
+	metadata := client.Get("/.well-known/openid-configuration").AssertOK().JSON[map[string]any]()
+	if !slices.Contains(toStrings(metadata["scopes_supported"]), "company") || !slices.Contains(toStrings(metadata["claims_supported"]), "company_name") {
+		t.Errorf("discovery doesn't name the company scope and its claim: %v", metadata)
 	}
 }
 
@@ -239,7 +239,7 @@ func TestTheIssuerComesFromOIDCIssuer(t *testing.T) {
 	if accessClaims["iss"] != "https://id.example.com" {
 		t.Errorf("the access token's issuer is %v, want the same", accessClaims["iss"])
 	}
-	client.Get("/.well-known/oauth-authorization-server").AssertOK().AssertJSONPath("issuer", "https://id.example.com")
+	client.Get("/.well-known/openid-configuration").AssertOK().AssertJSONPath("issuer", "https://id.example.com")
 }
 
 func TestTheIDTokenLifetimeComesFromTheEnvironment(t *testing.T) {

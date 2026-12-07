@@ -86,6 +86,20 @@ func release(sets []ClaimSet, scopes []string, claims Claims) Claims {
 	return released
 }
 
+// supportedClaims names every claim the provider may give, for discovery.
+func supportedClaims(sets []ClaimSet) []string {
+	names := []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "azp", "at_hash"}
+	for _, set := range sets {
+		for _, name := range set.Claims {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+
+	return names
+}
+
 // claimsOf returns a user's claims: from OpenIDClaims, or else from the
 // user's JSON.
 func claimsOf(ctx context.Context, user any) (Claims, error) {

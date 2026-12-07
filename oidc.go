@@ -1,6 +1,6 @@
 // Package passportoidc is the OpenID Connect layer on Passport for Laravel
 // for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
-// tokens from the token endpoint, and claims by scope.
+// tokens from the token endpoint, claims by scope, and discovery.
 //
 // Install it in bootstrap/app.go around the application's Passport, in place
 // of Passport itself:
@@ -21,6 +21,8 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
 	passport "github.com/reusserdesign/laravel-go-passport"
@@ -66,7 +68,11 @@ func (s *Server) Config() *Config {
 	return &s.config
 }
 
-// Register installs Passport and the OpenID Connect layer.
+// Register installs Passport and the OpenID Connect layer. Its routes, beside
+// Passport's:
+//
+//	GET          /.well-known/openid-configuration   bare, discovery
+//	GET          /oauth/jwks                         bare, the signing keys
 func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env())
 	for _, change := range o.configure {
@@ -83,6 +89,15 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	server := &Server{config: cfg, appURL: strings.TrimRight(app.Config().App.URL, "/"), claims: o.claimsOf}
 	app.Services(server)
 	app.Migrations(migrations.All...)
+
+	app.Bare(func(route *routing.Router, _ *config.Config) {
+		if cfg.Discovery {
+			route.Get("/.well-known/openid-configuration", showConfiguration).Name("oidc.discovery")
+		}
+		if cfg.JWKS {
+			route.Get("/oauth/jwks", showJWKS).Name("oidc.jwks")
+		}
+	})
 
 	return nil
 }

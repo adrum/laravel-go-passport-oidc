@@ -20,10 +20,10 @@ import (
 //	})
 type Config struct {
 	// Issuer is what this provider calls itself: the iss of every ID token
-	// and access token. OIDC_ISSUER sets it, replacing PASSPORT_ISSUER; when
-	// both are empty, it's APP_URL. It never comes from the request, so a
-	// proxy that changes the scheme or host can't make the provider disagree
-	// with itself.
+	// and access token, and the issuer discovery names. OIDC_ISSUER sets it,
+	// replacing PASSPORT_ISSUER; when both are empty, it's APP_URL. It never
+	// comes from the request, so a proxy that changes the scheme or host
+	// can't make the provider disagree with itself.
 	Issuer string
 	// IDTokenLifetime is how long an ID token is valid:
 	// OIDC_ID_TOKEN_MINUTES, an hour unless set.
@@ -38,6 +38,15 @@ type Config struct {
 	// with Passport, described by its name, unless the application
 	// registers it first.
 	ClaimSets []ClaimSet
+
+	// Discovery serves /.well-known/openid-configuration. OIDC_DISCOVERY
+	// sets it; it's on unless set.
+	Discovery bool
+	// JWKS serves the signing keys at /oauth/jwks too, where Laravel
+	// Passport's openid-connect package serves them, as well as at
+	// Passport's /.well-known/jwks.json. OIDC_JWKS sets it; it's on unless
+	// set.
+	JWKS bool
 }
 
 // StandardScopes describes openid and the standard claim scopes.
@@ -56,6 +65,8 @@ func configFromEnv(env *config.Env) Config {
 		Issuer:          env.String("OIDC_ISSUER", ""),
 		IDTokenLifetime: time.Duration(max(env.Int("OIDC_ID_TOKEN_MINUTES", 60), 1)) * time.Minute,
 		Scopes:          StandardScopes(),
+		Discovery:       env.Bool("OIDC_DISCOVERY", true),
+		JWKS:            env.Bool("OIDC_JWKS", true),
 	}
 }
 
