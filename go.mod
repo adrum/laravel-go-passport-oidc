@@ -3,7 +3,7 @@ module github.com/adrum/laravel-go-passport-oidc
 go 1.27
 
 require (
-	github.com/reusserdesign/laravel-go-passport v0.2.0
+	github.com/reusserdesign/laravel-go-passport v0.3.0
 	go.laravel.com v0.2.0
 )
 
@@ -55,6 +55,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.62.0 // indirect
 )
-
-// Until Passport releases the hooks this package needs.
-replace github.com/reusserdesign/laravel-go-passport => ../laravel-go-passport
