@@ -1,0 +1,228 @@
+# OpenID Connect for Passport for Laravel for Go
+
+The OpenID Connect layer on [Passport for Laravel for Go](https://github.com/reusserdesign/laravel-go-passport), after [ronvanderheijden/openid-connect](https://github.com/ronvanderheijden/openid-connect) for Laravel Passport: ID tokens from the token endpoint, claims by scope, discovery, a userinfo endpoint, RP-Initiated Logout, and Back-Channel Logout.
+
+ID tokens are RS256 JWTs signed with Passport's keys, whose `kid` is the key's JWK thumbprint (RFC 7638), so relying parties find the key in Passport's JWKS.
+
+## Install
+
+```shell
+go get github.com/reusserdesign/laravel-go-passport-oidc
+```
+
+In `bootstrap/app.go`, install it around the application's Passport, in place of Passport itself:
+
+```go
+import (
+	passport "github.com/reusserdesign/laravel-go-passport"
+	passportoidc "github.com/reusserdesign/laravel-go-passport-oidc"
+)
+
+Packages: []laravel.Package{
+	passportoidc.New(passport.New[models.User]()),
+},
+```
+
+It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply.
+
+In the application's login handler, record when the user signed in, for the `auth_time` of their ID tokens:
+
+```go
+if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
+	return web.Fail(err)
+}
+passportoidc.Authenticated(r)
+```
+
+Without it, `auth_time` is when the provider first saw the session signed in, at the user's first approval.
+
+Then run the migrations, which add three tables beside Passport's:
+
+```shell
+laravel migrate
+```
+
+## Configuration
+
+| Variable | Default | |
+| --- | --- | --- |
+| `OIDC_ISSUER` | `PASSPORT_ISSUER`, then `APP_URL` | The `iss` of ID tokens, access tokens, logout tokens and discovery. It replaces `PASSPORT_ISSUER`, so they always agree. |
+| `OIDC_ID_TOKEN_MINUTES` | `60` | |
+| `OIDC_DISCOVERY`, `OIDC_JWKS`, `OIDC_USERINFO` | `true` | Serve `/.well-known/openid-configuration`, `/oauth/jwks` and `/oauth/userinfo` |
+| `OIDC_END_SESSION` | `false` | Serve the RP-Initiated Logout endpoint |
+| `OIDC_END_SESSION_PATH` | `/oauth/logout` | |
+| `OIDC_END_SESSION_CONFIRM` | `unverified` | When to ask the user: `unverified`, `always` or `never`. `true` and `false` mean always and never. |
+| `OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT` | `true` | Honor a `post_logout_redirect_uri` only with a verified `id_token_hint`, not a bare `client_id` |
+| `OIDC_END_SESSION_DEFAULT_REDIRECT` | `/` | Where the user goes without a redirect to honor |
+| `OIDC_BACKCHANNEL_LOGOUT` | `false` | Send logout tokens, and put `sid` in ID tokens |
+| `OIDC_BACKCHANNEL_LOGOUT_INCLUDE_SUBJECT` | `true` | Put `sub` in logout tokens beside `sid` |
+| `OIDC_BACKCHANNEL_LOGOUT_QUEUE` | the default queue | |
+| `OIDC_BACKCHANNEL_LOGOUT_TIMEOUT` | `5` | Seconds to wait on a relying party |
+| `OIDC_BACKCHANNEL_LOGOUT_TOKEN_TTL` | `120` | Seconds a logout token is valid. It must outlast the retries, the last of which starts 65 seconds after the logout. |
+| `OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS` | `false` | Send logout tokens to loopback and private addresses, as in local development |
+
+The issuer never comes from the request, so a proxy that changes the scheme or host can't make ID tokens, discovery and `id_token_hint` checks disagree.
+
+Change anything else in code, such as the scope descriptions on the consent screen, or the transport logout tokens are sent through:
+
+```go
+passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
+	cfg.IDTokenLifetime = 15 * time.Minute
+})
+```
+
+## Claims
+
+Implement `passportoidc.Claimer` on the user type to give the claims about a user. Return every claim the user has: the scopes a token holds choose which it gets.
+
+```go
+func (u User) OpenIDClaims(ctx context.Context) (passportoidc.Claims, error) {
+	return passportoidc.Claims{
+		"name":           u.Name,
+		"email":          u.Email,
+		"email_verified": u.EmailVerifiedAt != nil,
+		"updated_at":     u.UpdatedAt.Unix(),
+		"address":        passportoidc.Address{Locality: u.City, Country: u.Country},
+	}, nil
+}
+```
+
+| Scope | Claims |
+| --- | --- |
+| `profile` | `name`, `family_name`, `given_name`, `middle_name`, `nickname`, `preferred_username`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `locale`, `updated_at` |
+| `email` | `email`, `email_verified` |
+| `address` | `address` |
+| `phone` | `phone_number`, `phone_number_verified` |
+
+A user type without `OpenIDClaims` gives the standard claims its JSON has, such as `name` and `email`, with `email_verified` read from `email_verified_at`.
+
+Add scopes of the application's own with claim sets. They're registered with Passport, described by their name unless the application registers them first. The standard scopes can't be replaced:
+
+```go
+passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
+	cfg.ClaimSets = append(cfg.ClaimSets, passportoidc.ClaimSet{Scope: "company", Claims: []string{"company_name", "company_role"}})
+})
+```
+
+The provider sets `iss`, `sub`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `azp`, `at_hash` and `sid` itself, and a user's claims can't replace them.
+
+## ID tokens
+
+A token response whose grant holds `openid` and acts for a user comes with an `id_token`:
+
+| Grant | `nonce` | `auth_time` | `sid` |
+| --- | --- | --- | --- |
+| Authorization code | the authorization request's, if it sent one | yes | with back-channel logout |
+| Device code | no | when the approving user signed in | no |
+| Refresh token | no | no | no |
+
+Every ID token has `iss`, `sub` (the user's ID), `aud` and `azp` (the client's ID), `iat`, `exp`, and `at_hash` for the access token beside it. A client credentials token acts for no user, so it gets no ID token.
+
+The nonce travels through the consent screen in the session, and is kept with the code until it's exchanged.
+
+## Endpoints
+
+| Route | Group | |
+| --- | --- | --- |
+| `GET /.well-known/openid-configuration` | bare | Discovery: Passport's metadata, with `userinfo_endpoint`, `end_session_endpoint`, `subject_types_supported`, `id_token_signing_alg_values_supported`, `claims_supported` and the back-channel logout keys |
+| `GET /oauth/jwks` | bare | The signing keys, as at Passport's `/.well-known/jwks.json`, which `jwks_uri` names |
+| `GET`, `POST /oauth/userinfo` | bare | The claims about the user an access token with `openid` acts for, filtered by its scopes |
+| `GET`, `POST /oauth/logout` | web | RP-Initiated Logout, when enabled |
+
+Userinfo takes the access token in the `Authorization` header. It answers `401` without a live token and `403` with `WWW-Authenticate: Bearer error="insufficient_scope"` without `openid`.
+
+Browser clients call the bare endpoints from another origin: allow `oauth/*` and `.well-known/*` in the application's CORS settings, as for Passport.
+
+## Logout
+
+With `OIDC_END_SESSION=true`, a relying party sends the user to `/oauth/logout` to log out of the provider. The endpoint always ends the session, once the user confirms when that's needed. Its parameters only decide where the browser goes next:
+
+- `id_token_hint`, an ID token this provider issued, names the client. Its signature and issuer are checked, but not its expiry, since ID tokens have usually expired by the time a user logs out.
+- `post_logout_redirect_uri` is honored only when it's exactly one the client registered. Anything else goes to `OIDC_END_SESSION_DEFAULT_REDIRECT`.
+- `state` is added to the redirect.
+- `client_id` names the client in place of a hint only with `OIDC_END_SESSION_REQUIRE_ID_TOKEN_HINT=false`.
+
+Register a client's redirect URIs with `oidc:client`, or `passportoidc.SaveClientSettings`:
+
+```shell
+laravel oidc:client --client=9f3c... --post-logout-redirect-uri=https://app.example.com/signed-out
+```
+
+### Confirming
+
+With `unverified`, the default, the user is asked unless the request carries a verified `id_token_hint` issued to the signed-in user, as RP-Initiated Logout section 2 requires. A `GET` carries no CSRF token, so a request without a hint may be another site's `<img src>`; a verified hint for the signed-in user can't be, and it's every legitimate RP-initiated logout. A guest is never asked.
+
+The application renders the Inertia page `oauth/logout`, which gets `client` (`id` and `name`, or null when the request names no verified client), `confirmation` and `confirmUrl`. Its form posts `confirmation` to `confirmUrl`, natively rather than as an Inertia visit, since the answer may redirect to the client. The logout that happens is the one the page was shown, kept in the session, so a tampered form can't change where the user goes. Declining needs no endpoint: the page just leaves the user where they are, since the spec gives no way to tell the client.
+
+The endpoint takes `POST` from relying parties without a CSRF token, since they post from their own origin.
+
+### The application's own logout
+
+Use `passportoidc.Logout` in place of `auth.Logout` in the application's logout handler, so signing out there signs the user out of the relying parties too:
+
+```go
+func Logout(r *web.Request) *web.Response {
+	if err := passportoidc.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/")
+}
+```
+
+## Back-channel logout
+
+With `OIDC_BACKCHANNEL_LOGOUT=true`, ID tokens from the authorization code grant carry a `sid` naming the user's session, and the provider records which clients received one for which session. When the session ends, through the end session endpoint or `passportoidc.Logout`, each of those clients that registered a back-channel logout URI is sent a signed logout token: `iss`, `aud`, `iat`, `exp`, `jti`, `events`, `sid` and `sub`, with no `nonce`.
+
+```shell
+laravel oidc:client --client=9f3c... --backchannel-logout-uri=https://app.example.com/oidc/logout --backchannel-logout-session-required
+```
+
+The URI must be `https`, without a fragment. Logout tokens are posted from the queue, as `application/x-www-form-urlencoded` with `Cache-Control: no-cache, no-store`, so the user's logout doesn't wait on a slow relying party. A refused delivery is retried after 5, 15 and 45 seconds, and redirects aren't followed. Each delivery refuses to connect to a loopback, private or otherwise non-public address, checked as it connects, after the name resolves, so a client's registration can't point the provider at its own network. Set `OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS=true` in local development.
+
+The session's sid is random, not the session's ID, which is its cookie, and it lasts as long as the session, through signing in again. Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
+
+## Commands
+
+| Command | |
+| --- | --- |
+| `oidc:client --client=ID [--post-logout-redirect-uri=...]... [--backchannel-logout-uri=...] [--backchannel-logout-session-required] [--clear-post-logout-redirect-uris] [--clear-backchannel-logout-uri]` | Set a client's logout registration. |
+| `oidc:prune [--hours=N]` | Delete session records untouched for `N` hours (twice `SESSION_LIFETIME` unless set), details of codes never exchanged, and the settings of clients Passport deleted. Scheduled daily. |
+
+## Testing an application
+
+Package `passportoidctest` checks tokens as a relying party would, and makes ID tokens to send back:
+
+```go
+import "github.com/reusserdesign/laravel-go-passport-oidc/passportoidctest"
+
+claims := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
+hint := passportoidctest.IDToken(t, client, oauthClient, user, "openid")
+logout := passportoidctest.VerifyLogoutToken(t, client, token, clientID)
+```
+
+`passportoidc.IssueIDToken` issues an ID token directly, skipping the grants' checks, for tests and other trusted code.
+
+## Compared with ronvanderheijden/openid-connect
+
+- The same features: ID tokens for the authorization code, refresh token and device code grants, the nonce, claim sets by scope with custom ones, discovery, JWKS with an RFC 7638 `kid`, RP-Initiated Logout with conditional confirmation, Back-Channel Logout with a session-to-client registry and pruning, and one issuer everywhere.
+- A userinfo endpoint is included, rather than left to the application.
+- ID tokens also carry `auth_time`, `azp` and `at_hash`.
+- RS256 only, with Passport's keys, where the PHP package's signer is configurable.
+- The issuer is `OIDC_ISSUER`, `PASSPORT_ISSUER` or `APP_URL`, never the request's host.
+- Logout settings live in an `oidc_clients` table rather than columns the application adds to Passport's clients.
+- A logout token's address is checked as the provider connects, rather than by resolving its name first, which a name that resolves differently by then would get past.
+- Only the `code` response type, as Passport supports: no implicit or hybrid flows.
+- Not supported yet: `prompt=login`, `max_age`, `acr_values`, the `claims` request parameter, request objects, front-channel logout, and dynamic registration of logout URIs.
+
+## Testing this package
+
+```shell
+go test ./...
+```
+
+The tests use SQLite in memory. To run them on PostgreSQL or MySQL, name a database in `PASSPORT_OIDC_TEST_DATABASE_URL`, and they run in copies beside it, which they create and wipe:
+
+```shell
+PASSPORT_OIDC_TEST_DATABASE_URL=postgres://postgres@127.0.0.1/passport_oidc go test ./...
+```
