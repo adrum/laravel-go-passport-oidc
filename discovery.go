@@ -19,6 +19,9 @@ func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
 	// Discovery defaults these to true, and the provider supports neither.
 	metadata["request_parameter_supported"] = false
 	metadata["request_uri_parameter_supported"] = false
+	if s.config.UserInfo {
+		metadata["userinfo_endpoint"] = s.appURL + "/oauth/userinfo"
+	}
 
 	return metadata
 }

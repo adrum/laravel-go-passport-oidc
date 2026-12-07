@@ -261,6 +261,16 @@ func connect(t testing.TB, client *laraveltest.Client, user *User, scope string)
 	return clientID, tokens
 }
 
+// bearer calls path from a browser of its own with token.
+func bearer(client *laraveltest.Client, method, path string, token any) *webtest.Response {
+	browser := client.NewBrowser().WithHeader("Accept", "application/json").WithToken(token.(string))
+	if method == "POST" {
+		return browser.Post(path, nil)
+	}
+
+	return browser.Get(path)
+}
+
 // laraveltestEnv sets environment variables, given as names and values.
 func laraveltestEnv(pairs ...string) laraveltest.Option {
 	vars := map[string]string{}

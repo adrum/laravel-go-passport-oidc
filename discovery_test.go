@@ -13,6 +13,7 @@ func TestDiscoveryMergesPassportsMetadata(t *testing.T) {
 		AssertJSONPath("authorization_endpoint", "http://localhost/oauth/authorize").
 		AssertJSONPath("token_endpoint", "http://localhost/oauth/token").
 		AssertJSONPath("jwks_uri", "http://localhost/.well-known/jwks.json").
+		AssertJSONPath("userinfo_endpoint", "http://localhost/oauth/userinfo").
 		AssertJSONPath("device_authorization_endpoint", "http://localhost/oauth/device/code").
 		AssertJSONPath("response_types_supported", []string{"code"}).
 		AssertJSONPath("subject_types_supported", []string{"public"}).
@@ -50,8 +51,9 @@ func TestTheJWKSIsPassports(t *testing.T) {
 }
 
 func TestEndpointsCanBeTurnedOff(t *testing.T) {
-	client := newApp(t, nil, laraveltestEnv("OIDC_DISCOVERY", "false", "OIDC_JWKS", "false"))
+	client := newApp(t, nil, laraveltestEnv("OIDC_DISCOVERY", "false", "OIDC_JWKS", "false", "OIDC_USERINFO", "false"))
 
 	client.Get("/.well-known/openid-configuration").AssertNotFound()
 	client.Get("/oauth/jwks").AssertNotFound()
+	client.Get("/oauth/userinfo").AssertNotFound()
 }

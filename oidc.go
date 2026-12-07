@@ -1,6 +1,7 @@
 // Package passportoidc is the OpenID Connect layer on Passport for Laravel
 // for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
-// tokens from the token endpoint, claims by scope, and discovery.
+// tokens from the token endpoint, claims by scope, discovery, the userinfo
+// endpoint.
 //
 // Install it in bootstrap/app.go around the application's Passport, in place
 // of Passport itself:
@@ -73,6 +74,7 @@ func (s *Server) Config() *Config {
 //
 //	GET          /.well-known/openid-configuration   bare, discovery
 //	GET          /oauth/jwks                         bare, the signing keys
+//	GET, POST    /oauth/userinfo                     bare, the user's claims
 func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env())
 	for _, change := range o.configure {
@@ -96,6 +98,10 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 		}
 		if cfg.JWKS {
 			route.Get("/oauth/jwks", showJWKS).Name("oidc.jwks")
+		}
+		if cfg.UserInfo {
+			route.Get("/oauth/userinfo", o.userInfo).Name("oidc.userinfo")
+			route.Post("/oauth/userinfo", o.userInfo)
 		}
 	})
 

@@ -88,7 +88,7 @@ func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	}
 
 	defaults := configFromEnv(config.NewEnv(nil))
-	if !defaults.Discovery || defaults.IDTokenLifetime != time.Hour {
+	if !defaults.Discovery || !defaults.UserInfo || defaults.IDTokenLifetime != time.Hour {
 		t.Errorf("the defaults are %+v", defaults)
 	}
 }

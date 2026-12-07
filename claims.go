@@ -8,7 +8,8 @@ import (
 )
 
 // ScopeOpenID is the scope that makes a request an OpenID Connect one: a
-// token holding it comes with an ID token.
+// token holding it comes with an ID token, and may call the userinfo
+// endpoint.
 const ScopeOpenID = "openid"
 
 // Claims are claims about a user, by name, such as "email".

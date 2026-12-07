@@ -47,6 +47,9 @@ type Config struct {
 	// Passport's /.well-known/jwks.json. OIDC_JWKS sets it; it's on unless
 	// set.
 	JWKS bool
+	// UserInfo serves the userinfo endpoint at /oauth/userinfo.
+	// OIDC_USERINFO sets it; it's on unless set.
+	UserInfo bool
 }
 
 // StandardScopes describes openid and the standard claim scopes.
@@ -67,6 +70,7 @@ func configFromEnv(env *config.Env) Config {
 		Scopes:          StandardScopes(),
 		Discovery:       env.Bool("OIDC_DISCOVERY", true),
 		JWKS:            env.Bool("OIDC_JWKS", true),
+		UserInfo:        env.Bool("OIDC_USERINFO", true),
 	}
 }
 
