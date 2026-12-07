@@ -115,7 +115,9 @@ func LogoutToken(ctx context.Context, audience, subject, sid string) (string, er
 		claims["sid"] = sid
 	}
 
-	return keys.Sign(claims)
+	// Back-Channel Logout section 2.4 recommends this typ, so a logout token
+	// can't be taken for an ID token.
+	return keys.SignWithType("logout+jwt", claims)
 }
 
 // SendLogoutToken is the queued job that posts a logout token to one relying

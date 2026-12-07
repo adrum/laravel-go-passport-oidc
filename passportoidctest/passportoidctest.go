@@ -10,7 +10,9 @@
 package passportoidctest
 
 import (
+	"encoding/base64"
 	"strconv"
+	"strings"
 	"testing"
 
 	"go.laravel.com/auth"
@@ -46,6 +48,9 @@ func VerifyIDToken(t testing.TB, c *laraveltest.Client, token, clientID string) 
 func VerifyLogoutToken(t testing.TB, c *laraveltest.Client, token, clientID string) map[string]any {
 	t.Helper()
 	claims := verify(t, c, token, "logout token")
+	if header, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[0]); err != nil || !strings.Contains(string(header), `"typ":"logout+jwt"`) {
+		t.Fatalf("passportoidctest: the logout token's header %s isn't typed logout+jwt", header)
+	}
 	if clientID != "" && claims["aud"] != clientID {
 		t.Fatalf("passportoidctest: the logout token is for %v, want %s", claims["aud"], clientID)
 	}

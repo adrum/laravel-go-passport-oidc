@@ -30,6 +30,8 @@ func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
 		// Every logout token carries a sid, which lets a relying party end
 		// only the session that ended, rather than every session of the user.
 		metadata["backchannel_logout_session_supported"] = true
+		// ID tokens then carry the session's sid too.
+		metadata["claims_supported"] = append(metadata["claims_supported"].([]string), "sid")
 	}
 
 	return metadata

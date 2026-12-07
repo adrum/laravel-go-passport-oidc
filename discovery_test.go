@@ -53,6 +53,20 @@ func TestDiscoveryNamesLogoutOnceEnabled(t *testing.T) {
 		AssertJSONPath("end_session_endpoint", "http://localhost/oauth/logout").
 		AssertJSONPath("backchannel_logout_supported", true).
 		AssertJSONPath("backchannel_logout_session_supported", true)
+
+	metadata := client.Get("/.well-known/openid-configuration").AssertOK().JSON[map[string]any]()
+	if !slices.Contains(toStrings(metadata["claims_supported"]), "sid") {
+		t.Errorf("claims_supported %v doesn't name sid, which ID tokens carry once back-channel logout is on", metadata["claims_supported"])
+	}
+}
+
+func TestClaimsSupportedLeavesOutSidWithoutBackchannelLogout(t *testing.T) {
+	client := newApp(t, nil)
+
+	metadata := client.Get("/.well-known/openid-configuration").AssertOK().JSON[map[string]any]()
+	if slices.Contains(toStrings(metadata["claims_supported"]), "sid") {
+		t.Errorf("claims_supported %v names sid", metadata["claims_supported"])
+	}
 }
 
 func TestTheJWKSIsPassports(t *testing.T) {
