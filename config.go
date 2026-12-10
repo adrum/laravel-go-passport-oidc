@@ -57,6 +57,35 @@ type Config struct {
 
 	EndSession        EndSessionConfig
 	BackchannelLogout BackchannelLogoutConfig
+	TokenExchange     TokenExchangeConfig
+}
+
+// TokenExchangeConfig is the token exchange grant (RFC 8693) at
+// /oauth/token.
+type TokenExchangeConfig struct {
+	IDJAG TokenExchangeIDJAGConfig
+}
+
+// TokenExchangeIDJAGConfig is issuing Identity Assertion JWT Authorization Grants
+// (ID-JAGs): a client exchanges an ID token this provider issued it for an
+// assertion it presents to another authorization server, which trusts this
+// provider, to get an access token there for the same user.
+type TokenExchangeIDJAGConfig struct {
+	// Enabled issues ID-JAGs. OIDC_TOKEN_EXCHANGE_ID_JAG_ENABLED sets it;
+	// it's off unless set.
+	Enabled bool
+	// Policy decides each exchange. It's required when Enabled.
+	Policy IDJAGPolicy
+	// MaxTTL is the longest an ID-JAG may last, which a policy can shorten:
+	// OIDC_TOKEN_EXCHANGE_ID_JAG_MAX_TTL seconds, 300 unless set.
+	MaxTTL time.Duration
+	// Leeway is the clock drift allowed on the ID token's exp:
+	// OIDC_TOKEN_EXCHANGE_ID_JAG_LEEWAY seconds, 60 unless set.
+	Leeway time.Duration
+	// RequireConfidentialClient refuses clients without a secret.
+	// OIDC_TOKEN_EXCHANGE_ID_JAG_REQUIRE_CONFIDENTIAL_CLIENT sets it; it's on
+	// unless set.
+	RequireConfidentialClient bool
 }
 
 // EndSessionConfig is RP-Initiated Logout: an end session endpoint where a
@@ -171,6 +200,12 @@ func configFromEnv(env *config.Env) Config {
 			TokenTTL:          time.Duration(max(env.Int("OIDC_BACKCHANNEL_LOGOUT_TOKEN_TTL", 120), 1)) * time.Second,
 			AllowPrivateHosts: env.Bool("OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS", false),
 		},
+		TokenExchange: TokenExchangeConfig{IDJAG: TokenExchangeIDJAGConfig{
+			Enabled:                   env.Bool("OIDC_TOKEN_EXCHANGE_ID_JAG_ENABLED", false),
+			MaxTTL:                    time.Duration(env.Int("OIDC_TOKEN_EXCHANGE_ID_JAG_MAX_TTL", 300)) * time.Second,
+			Leeway:                    time.Duration(max(env.Int("OIDC_TOKEN_EXCHANGE_ID_JAG_LEEWAY", 60), 0)) * time.Second,
+			RequireConfidentialClient: env.Bool("OIDC_TOKEN_EXCHANGE_ID_JAG_REQUIRE_CONFIDENTIAL_CLIENT", true),
+		}},
 	}
 }
 
@@ -201,6 +236,17 @@ func (c *Config) check() error {
 	}
 	if c.IDTokenLifetime <= 0 {
 		return errors.New("passportoidc: the ID token lifetime must be positive")
+	}
+	if idjag := c.TokenExchange.IDJAG; idjag.Enabled {
+		if idjag.Policy == nil {
+			return errors.New("passportoidc: issuing ID-JAGs needs a Policy in TokenExchange.IDJAG")
+		}
+		if idjag.MaxTTL < time.Second {
+			return errors.New("passportoidc: the ID-JAG MaxTTL must be at least a second")
+		}
+		if idjag.Leeway < 0 {
+			return errors.New("passportoidc: the ID-JAG Leeway can't be negative")
+		}
 	}
 	seen := map[string]bool{}
 	for _, set := range c.ClaimSets {

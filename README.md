@@ -188,6 +188,52 @@ The URI must be `https`, without a fragment. Logout tokens are posted from the q
 
 The session's sid is random, not the session's ID, which is its cookie, and it lasts as long as the session, through signing in again. Discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`.
 
+## Issuing ID-JAGs
+
+The provider can issue [Identity Assertion JWT Authorization Grants](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/) (ID-JAGs), as an enterprise IdP does for [MCP enterprise-managed authorization](https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization). A client exchanges an ID token this provider issued it for an assertion addressed to another authorization server, through an RFC 8693 token exchange, and presents it there for an access token for the same user:
+
+```
+POST /oauth/token
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&requested_token_type=urn:ietf:params:oauth:token-type:id-jag
+&subject_token=<id_token>
+&subject_token_type=urn:ietf:params:oauth:token-type:id_token
+&audience=<the other authorization server's issuer>
+&resource=<optional>
+&scope=<scopes at that server>
+```
+
+Turn it on with `OIDC_TOKEN_EXCHANGE_ID_JAG_ENABLED=true` and a policy, which decides each exchange:
+
+```go
+passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
+	cfg.TokenExchange.IDJAG.Policy = func(ctx context.Context, request passportoidc.IDJAGRequest) (passportoidc.IDJAGDecision, error) {
+		user := request.User.(*models.User)
+		if request.Audience != "https://tools.example.com" {
+			return passportoidc.DenyIDJAG("invalid_target", ""), nil
+		}
+
+		return passportoidc.AllowIDJAG("client-id-at-tools", request.Scopes, 5*time.Minute, passportoidc.Claims{
+			"email":          user.Email,
+			"email_verified": user.EmailVerifiedAt != nil,
+		}), nil
+	}
+})
+```
+
+A policy may narrow the scopes asked for, but not widen them, and refuse with `invalid_target`, `invalid_scope`, `invalid_grant` or `unauthorized_client`. Its extra claims can't replace the ones the grant sets. Send `email_verified` as a boolean, since receivers match users by email only when it's `true`.
+
+Before asking the policy, the grant checks:
+
+- the client authenticated, as at Passport's grants, and holds `urn:ietf:params:oauth:grant-type:token-exchange` among its grant types
+- the client is confidential, unless `OIDC_TOKEN_EXCHANGE_ID_JAG_REQUIRE_CONFIDENTIAL_CLIENT=false`
+- the ID token is one this provider signed, with its issuer, issued to that client (its `aud` and `azp`), and unexpired, give or take `OIDC_TOKEN_EXCHANGE_ID_JAG_LEEWAY` seconds (60)
+- the user can still be found, and may still connect the client
+
+The ID-JAG is signed with Passport's key and key ID, with the header `typ` `oauth-id-jag+jwt`, and carries `iss`, `sub`, `aud`, `client_id` (the client's ID at the other server), `jti`, `iat`, `exp`, `resource` and `scope` when set, and `auth_time`, `amr` and `acr` copied from the ID token. It lasts as long as the policy says, at most `OIDC_TOKEN_EXCHANGE_ID_JAG_MAX_TTL` seconds (300). The answer is `access_token`, `issued_token_type`, `token_type` `N_A` and `expires_in`, with `scope` when it differs from what was asked. Nothing is stored: `passportoidc.IDJAGIssued` is dispatched for each one, for an audit log.
+
+Discovery then lists the grant type in `grant_types_supported`, and `identity_chaining_requested_token_types_supported`.
+
 ## Commands
 
 | Command | |

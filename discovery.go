@@ -2,6 +2,7 @@ package passportoidc
 
 import (
 	"context"
+	"slices"
 
 	"go.laravel.com/web"
 
@@ -32,6 +33,14 @@ func (s *Server) ProviderMetadata(ctx context.Context) map[string]any {
 		metadata["backchannel_logout_session_supported"] = true
 		// ID tokens then carry the session's sid too.
 		metadata["claims_supported"] = append(metadata["claims_supported"].([]string), "sid")
+	}
+
+	if s.config.TokenExchange.IDJAG.Enabled {
+		grants, _ := metadata["grant_types_supported"].([]string)
+		metadata["grant_types_supported"] = append(slices.Clone(grants), GrantTypeTokenExchange)
+		// So clients can tell this provider issues ID-JAGs
+		// (draft-ietf-oauth-identity-assertion-authz-grant section 7.1).
+		metadata["identity_chaining_requested_token_types_supported"] = []string{TokenTypeIDJAG}
 	}
 
 	return metadata

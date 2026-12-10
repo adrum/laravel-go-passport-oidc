@@ -75,6 +75,17 @@ func TestClaimSetsCantReplaceStandardScopes(t *testing.T) {
 	}
 }
 
+func TestIssuingIDJAGsNeedsAPolicy(t *testing.T) {
+	cfg := configFromEnv(config.NewEnv(map[string]string{"OIDC_TOKEN_EXCHANGE_ID_JAG_ENABLED": "true"}))
+	if err := cfg.check(); err == nil || !strings.Contains(err.Error(), "Policy") {
+		t.Errorf("issuing ID-JAGs without a policy gave %v", err)
+	}
+	cfg.TokenExchange.IDJAG.Policy = func(context.Context, IDJAGRequest) (IDJAGDecision, error) { return IDJAGDecision{}, nil }
+	if err := cfg.check(); err != nil {
+		t.Errorf("issuing ID-JAGs with a policy gave %v", err)
+	}
+}
+
 func TestSettingsComeFromTheEnvironment(t *testing.T) {
 	cfg := configFromEnv(config.NewEnv(map[string]string{
 		"OIDC_ISSUER":                                 "https://id.example.com",

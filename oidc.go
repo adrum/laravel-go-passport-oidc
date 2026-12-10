@@ -82,6 +82,9 @@ func (s *Server) Config() *Config {
 //	GET          /oauth/jwks                         bare, the signing keys
 //	GET, POST    /oauth/userinfo                     bare, the user's claims
 //	GET, POST    /oauth/logout                       web, RP-Initiated Logout, when enabled
+//
+// With ID-JAGs enabled, it answers POST /oauth/token for the token exchange
+// grant type, ahead of Passport, which answers every other grant type.
 func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env())
 	for _, change := range o.configure {
@@ -104,6 +107,13 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	app.Schedule(func(_ context.Context, s *schedule.Schedule) {
 		s.Command("oidc:prune").Daily()
 	})
+
+	if cfg.TokenExchange.IDJAG.Enabled {
+		// Passport answers /oauth/token, so the grant goes in front of it.
+		app.Middleware(func(m *laravel.Middleware) {
+			m.Global.Append(tokenExchange[U]{o: o})
+		})
+	}
 
 	app.Bare(func(route *routing.Router, _ *config.Config) {
 		if cfg.Discovery {
