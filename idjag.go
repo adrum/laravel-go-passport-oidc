@@ -48,8 +48,9 @@ var idjagReservedClaims = []string{"iss", "sub", "aud", "exp", "nbf", "iat", "jt
 // signed in.
 var idjagAuthenticationClaims = []string{"auth_time", "amr", "acr"}
 
-// maxTokenExchangeRequest bounds the token request body the grant reads.
-const maxTokenExchangeRequest = 64 << 10
+// maxTokenRequest bounds the token request body the ID-JAG grants read. An
+// ID-JAG or ID token is at most 64 KiB, and the other parameters are short.
+const maxTokenRequest = 72 << 10
 
 // IDJAGPolicy decides whether a client may have an ID-JAG for another
 // authorization server, and what it says. An error fails the request with a
@@ -153,54 +154,83 @@ func noStore(res *web.Response) *web.Response {
 	return res.WithHeader("Cache-Control", "no-store").WithHeader("Pragma", "no-cache")
 }
 
-// tokenExchange is the global middleware that answers POST /oauth/token for
-// the token exchange grant, and passes every other request on to Passport.
-type tokenExchange[U any] struct {
+// tokenEndpoint is the global middleware that answers POST /oauth/token for
+// the ID-JAG grants that are on, the token exchange and the JWT bearer
+// grant, and the authorization server metadata, which names them. It passes
+// every other request on to Passport.
+type tokenEndpoint[U any] struct {
 	o *OIDC[U]
 }
 
-// Handle answers the token exchange requests.
-func (g tokenExchange[U]) Handle(r *web.Request, next web.Next) *web.Response {
-	if r.Method != http.MethodPost || strings.TrimRight(r.URL.Path, "/") != "/oauth/token" {
-		return next(r)
-	}
-	form, ok := tokenExchangeForm(r)
-	if !ok {
-		return next(r)
-	}
-	answer, failure, err := g.exchange(r, form)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if failure != nil {
-		return failure.response()
+// Handle answers the ID-JAG grants' requests.
+func (g tokenEndpoint[U]) Handle(r *web.Request, next web.Next) *web.Response {
+	cfg := From(r).config
+	path := strings.TrimRight(r.URL.Path, "/")
+	switch {
+	case r.Method == http.MethodPost && path == "/oauth/token":
+		form, ok := tokenForm(r)
+		if !ok {
+			return next(r)
+		}
+		var answer map[string]any
+		var failure *oauthError
+		var err error
+		switch form.Get("grant_type") {
+		case GrantTypeTokenExchange:
+			if !cfg.TokenExchange.IDJAG.Enabled {
+				return next(r)
+			}
+			answer, failure, err = g.exchange(r, form)
+		case GrantTypeJWTBearer:
+			if !cfg.JWTBearer.IDJAG.Enabled {
+				return next(r)
+			}
+			answer, failure, err = g.bearer(r, form)
+		default:
+			return next(r)
+		}
+		if err != nil {
+			return web.Fail(err)
+		}
+		if failure != nil {
+			return failure.response()
+		}
+
+		return noStore(web.JSON(answer))
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		(path == "/.well-known/oauth-authorization-server" || strings.HasPrefix(path, "/.well-known/oauth-authorization-server/")):
+		return web.JSON(From(r).AuthorizationServerMetadata(r))
 	}
 
-	return noStore(web.JSON(answer))
+	return next(r)
 }
 
-// tokenExchangeForm returns a token request's form when its grant type is
-// token exchange. It only peeks at the body, so Passport still reads every
+// tokenForm returns a token request's form when its grant type is one of
+// the ID-JAG grants. It only peeks at the body, so Passport still reads every
 // other request in full.
-func tokenExchangeForm(r *web.Request) (url.Values, bool) {
+func tokenForm(r *web.Request) (url.Values, bool) {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 		return nil, false
 	}
-	body, err := r.PeekBody(maxTokenExchangeRequest)
+	body, err := r.PeekBody(maxTokenRequest)
 	if err != nil {
 		return nil, false
 	}
 	form, err := url.ParseQuery(string(body))
-	if err != nil || form.Get("grant_type") != GrantTypeTokenExchange {
+	if err != nil {
 		return nil, false
 	}
+	switch form.Get("grant_type") {
+	case GrantTypeTokenExchange, GrantTypeJWTBearer:
+		return form, true
+	}
 
-	return form, true
+	return nil, false
 }
 
 // exchange trades an ID token this provider issued the client for an
 // ID-JAG addressed to another authorization server.
-func (g tokenExchange[U]) exchange(r *web.Request, form url.Values) (map[string]any, *oauthError, error) {
+func (g tokenEndpoint[U]) exchange(r *web.Request, form url.Values) (map[string]any, *oauthError, error) {
 	cfg := From(r).config.TokenExchange.IDJAG
 
 	// Checked before the client authenticates, so a request for another

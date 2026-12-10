@@ -121,6 +121,12 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 			m.Web.Append(inertia.Middleware{})
 		},
 		Routes: laravel.Routes{
+			// Resources that take Passport's tokens, such as an MCP server.
+			Bare: func(route *routing.Router, _ *config.Config) {
+				guarded := passport.Authenticate[User]()
+				route.Middleware(guarded).Get("/mcp", me)
+				route.Middleware(guarded).Get("/mcp/other", me)
+			},
 			Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
 				route.Post("/login", logIn)
@@ -135,6 +141,12 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 			},
 		},
 	}, with...)
+}
+
+func me(r *web.Request) *web.Response {
+	user := r.User[User]()
+
+	return web.JSON(map[string]any{"id": user.ID, "email": user.Email})
 }
 
 // logIn signs a user in by email alone, as a test login.

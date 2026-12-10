@@ -1,9 +1,12 @@
 package passportoidc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -58,6 +61,11 @@ type Config struct {
 	EndSession        EndSessionConfig
 	BackchannelLogout BackchannelLogoutConfig
 	TokenExchange     TokenExchangeConfig
+	JWTBearer         JWTBearerConfig
+
+	// envErr is a setting in the environment that can't be read, which
+	// check reports.
+	envErr error
 }
 
 // TokenExchangeConfig is the token exchange grant (RFC 8693) at
@@ -66,8 +74,8 @@ type TokenExchangeConfig struct {
 	IDJAG TokenExchangeIDJAGConfig
 }
 
-// TokenExchangeIDJAGConfig is issuing Identity Assertion JWT Authorization Grants
-// (ID-JAGs): a client exchanges an ID token this provider issued it for an
+// TokenExchangeIDJAGConfig is issuing Identity Assertion JWT Authorization
+// Grants (ID-JAGs): a client exchanges an ID token this provider issued it for an
 // assertion it presents to another authorization server, which trusts this
 // provider, to get an access token there for the same user.
 type TokenExchangeIDJAGConfig struct {
@@ -161,6 +169,209 @@ type BackchannelLogoutConfig struct {
 	Transport *http.Transport
 }
 
+// JWTBearerConfig is the JWT bearer grant (RFC 7523) at /oauth/token.
+type JWTBearerConfig struct {
+	IDJAG JWTBearerIDJAGConfig
+}
+
+// JWTBearerIDJAGConfig is accepting ID-JAGs in the JWT bearer grant: an
+// enterprise IdP vouches for one of its users to this provider, which then
+// issues a Passport access token without the user signing in again. This is
+// how MCP enterprise-managed authorization connects a user's MCP client to
+// an MCP server.
+//
+// The variables that set each field are named after its key in
+// openid-connect's jwt_bearer.id_jag settings, such as
+// OIDC_JWT_BEARER_ID_JAG_MAX_LIFETIME for max_lifetime.
+type JWTBearerIDJAGConfig struct {
+	// Enabled accepts ID-JAGs. OIDC_JWT_BEARER_ID_JAG_ENABLED sets it; it's
+	// off unless set.
+	Enabled bool
+	// Audience is this authorization server's issuer identifier, which an
+	// ID-JAG's aud must equal exactly. OIDC_JWT_BEARER_ID_JAG_AUDIENCE sets
+	// it; it's the provider's issuer unless set.
+	Audience string
+	// SubjectResolver finds the user an ID-JAG is for. It's required when
+	// Enabled.
+	SubjectResolver SubjectResolver
+	// Algorithms are those an ID-JAG may be signed with, RS256 and ES256
+	// unless set. RS384, RS512 and ES384 may be added; none, HMAC and
+	// anything else are never accepted. OIDC_JWT_BEARER_ID_JAG_ALGORITHMS
+	// sets them, separated by commas or spaces.
+	Algorithms []string
+	// Leeway is how far an issuer's clock may drift from the provider's
+	// when checking an ID-JAG's exp, iat and nbf:
+	// OIDC_JWT_BEARER_ID_JAG_LEEWAY seconds, 60 unless set.
+	Leeway time.Duration
+	// MaxLifetime is the longest an ID-JAG may be valid for, from its iat to
+	// its exp: OIDC_JWT_BEARER_ID_JAG_MAX_LIFETIME seconds, 600 unless set.
+	MaxLifetime time.Duration
+	// Resources are the resources (RFC 8707) tokens may be for, such as the
+	// MCP servers' URLs. OIDC_JWT_BEARER_ID_JAG_RESOURCES sets them,
+	// separated by commas or spaces. At least one is required.
+	Resources []string
+	// DefaultResource is the resource a token is for when neither the
+	// ID-JAG nor the request names one. It must be one of Resources.
+	// OIDC_JWT_BEARER_ID_JAG_DEFAULT_RESOURCE sets it.
+	DefaultResource string
+	// IssueRefreshToken adds a refresh token to the answer. It's off unless
+	// set, since a client should present a new ID-JAG instead, which keeps
+	// the IdP's policy in the loop. OIDC_JWT_BEARER_ID_JAG_ISSUE_REFRESH_TOKEN
+	// sets it.
+	IssueRefreshToken bool
+	// RequireConfidentialClient refuses clients without a secret.
+	// OIDC_JWT_BEARER_ID_JAG_REQUIRE_CONFIDENTIAL_CLIENT sets it; it's on
+	// unless set.
+	RequireConfidentialClient bool
+	// JWKSCacheTTL is how long an issuer's keys are kept before they're
+	// fetched again: OIDC_JWT_BEARER_ID_JAG_JWKS_CACHE_TTL seconds, 3600
+	// unless set. An ID-JAG signed by a key they lack fetches them again, at
+	// most once a minute for each issuer.
+	JWKSCacheTTL time.Duration
+	// AllowPrivateHosts fetches issuers' metadata and keys from private
+	// addresses and over plain HTTP, for local development only. Otherwise
+	// they're fetched over HTTPS from public addresses only, without
+	// following redirects. OIDC_JWT_BEARER_ID_JAG_ALLOW_PRIVATE_HOSTS sets it.
+	AllowPrivateHosts bool
+	// TrustedIssuers are the IdPs whose ID-JAGs are accepted. At least one
+	// is required. OIDC_JWT_BEARER_ID_JAG_TRUSTED_ISSUERS names them,
+	// separated by commas or spaces, and each reads its settings from
+	// variables named after it: the issuer reusser-id reads
+	// OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_ISSUER,
+	// OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_SUBJECT_CLAIM, and so on.
+	TrustedIssuers []TrustedIssuer
+}
+
+// jwtBearerPrefix begins the variables of the JWT bearer grant's settings.
+const jwtBearerPrefix = "OIDC_JWT_BEARER_ID_JAG_"
+
+// issuerName is what a trusted issuer's name may hold, since it's an
+// environment variable prefix.
+var issuerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// jwtBearerFromEnv reads the JWT bearer grant's settings.
+func jwtBearerFromEnv(env *config.Env) (JWTBearerIDJAGConfig, error) {
+	const prefix = jwtBearerPrefix
+	cfg := JWTBearerIDJAGConfig{
+		Enabled:                   env.Bool(prefix+"ENABLED", false),
+		Audience:                  env.String(prefix+"AUDIENCE", ""),
+		Algorithms:                splitList(env.String(prefix+"ALGORITHMS", "RS256,ES256")),
+		Leeway:                    time.Duration(env.Int(prefix+"LEEWAY", 60)) * time.Second,
+		MaxLifetime:               time.Duration(env.Int(prefix+"MAX_LIFETIME", 600)) * time.Second,
+		Resources:                 splitList(env.String(prefix+"RESOURCES", "")),
+		DefaultResource:           env.String(prefix+"DEFAULT_RESOURCE", ""),
+		IssueRefreshToken:         env.Bool(prefix+"ISSUE_REFRESH_TOKEN", false),
+		RequireConfidentialClient: env.Bool(prefix+"REQUIRE_CONFIDENTIAL_CLIENT", true),
+		JWKSCacheTTL:              time.Duration(env.Int(prefix+"JWKS_CACHE_TTL", 3600)) * time.Second,
+		AllowPrivateHosts:         env.Bool(prefix+"ALLOW_PRIVATE_HOSTS", false),
+	}
+	for _, name := range splitList(env.String(prefix+"TRUSTED_ISSUERS", "")) {
+		if !issuerName.MatchString(name) {
+			return cfg, fmt.Errorf("passportoidc: %sTRUSTED_ISSUERS names %q, which isn't an issuer name: use letters, digits, dashes and underscores", prefix, name)
+		}
+		vars := prefix + envPrefix(name)
+		issuer := env.String(vars+"_ISSUER", "")
+		if issuer == "" {
+			return cfg, fmt.Errorf("passportoidc: set %s_ISSUER to accept ID-JAGs from the trusted issuer %s, or remove it from %sTRUSTED_ISSUERS", vars, name, prefix)
+		}
+		cfg.TrustedIssuers = append(cfg.TrustedIssuers, TrustedIssuer{
+			Name:                 name,
+			Issuer:               issuer,
+			JWKSURI:              env.String(vars+"_JWKS_URI", ""),
+			AllowedClientIDs:     splitList(env.String(vars+"_ALLOWED_CLIENT_IDS", "")),
+			SubjectClaim:         env.String(vars+"_SUBJECT_CLAIM", "sub"),
+			AllowEmailFallback:   env.Bool(vars+"_ALLOW_EMAIL_FALLBACK", false),
+			TrustUnverifiedEmail: env.Bool(vars+"_TRUST_UNVERIFIED_EMAIL", false),
+		})
+	}
+
+	return cfg, nil
+}
+
+// envPrefix is the prefix of a trusted issuer's variables: reusser-id reads
+// REUSSER_ID_*.
+func envPrefix(name string) string {
+	return strings.ReplaceAll(strings.ToUpper(name), "-", "_")
+}
+
+// splitList splits a list separated by commas or spaces.
+func splitList(value string) []string {
+	return strings.FieldsFunc(value, func(c rune) bool { return c == ',' || c == ' ' })
+}
+
+// defaults fills in the settings an application left at their zero value.
+func (c *JWTBearerIDJAGConfig) defaults() {
+	if len(c.Algorithms) == 0 {
+		c.Algorithms = []string{"RS256", "ES256"}
+	}
+	if c.MaxLifetime <= 0 {
+		c.MaxLifetime = 10 * time.Minute
+	}
+	if c.JWKSCacheTTL <= 0 {
+		c.JWKSCacheTTL = time.Hour
+	}
+	c.Leeway = max(c.Leeway, 0)
+	for i := range c.TrustedIssuers {
+		if c.TrustedIssuers[i].SubjectClaim == "" {
+			c.TrustedIssuers[i].SubjectClaim = "sub"
+		}
+	}
+}
+
+// check reports a setting that can't work while ID-JAGs are accepted.
+func (c *JWTBearerIDJAGConfig) check() error {
+	if !c.Enabled {
+		return nil
+	}
+	const prefix = jwtBearerPrefix
+	switch {
+	case c.SubjectResolver == nil:
+		return errors.New("passportoidc: accepting ID-JAGs needs a SubjectResolver in JWTBearer.IDJAG to find their users")
+	case len(c.Resources) == 0:
+		return fmt.Errorf("passportoidc: accepting ID-JAGs needs the resources tokens may be for: set %sRESOURCES", prefix)
+	case len(c.TrustedIssuers) == 0:
+		return fmt.Errorf("passportoidc: accepting ID-JAGs needs an issuer to trust: set %sTRUSTED_ISSUERS", prefix)
+	case c.DefaultResource != "" && !slices.Contains(c.Resources, c.DefaultResource):
+		return fmt.Errorf("passportoidc: the ID-JAG default resource %q isn't one of %sRESOURCES", c.DefaultResource, prefix)
+	}
+	for _, alg := range c.Algorithms {
+		if !slices.Contains(idjagAlgorithms, alg) {
+			return fmt.Errorf("passportoidc: ID-JAGs can't be signed with %q: use any of %s", alg, strings.Join(idjagAlgorithms, ", "))
+		}
+	}
+
+	names, issuers := map[string]string{}, map[string]bool{}
+	for _, trusted := range c.TrustedIssuers {
+		label := cmp.Or(trusted.Name, trusted.Issuer)
+		switch {
+		case trusted.Issuer == "":
+			return fmt.Errorf("passportoidc: the trusted issuer %s has no Issuer", label)
+		case issuers[trusted.Issuer]:
+			return fmt.Errorf("passportoidc: the issuer %s is trusted twice", trusted.Issuer)
+		}
+		issuers[trusted.Issuer] = true
+		if trusted.Name != "" {
+			// reusser-id and reusser_id would read the same variables.
+			key := envPrefix(trusted.Name)
+			if other, ok := names[key]; ok {
+				return fmt.Errorf("passportoidc: the trusted issuers %s and %s read the same %s%s_* variables: rename one", other, trusted.Name, prefix, key)
+			}
+			names[key] = trusted.Name
+		}
+		for _, uri := range []string{trusted.Issuer, trusted.JWKSURI} {
+			if uri == "" {
+				continue
+			}
+			parsed, err := url.Parse(uri)
+			if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && (parsed.Scheme != "http" || !c.AllowPrivateHosts)) {
+				return fmt.Errorf("passportoidc: the trusted issuer %s has the URL %q: use an https URL", label, uri)
+			}
+		}
+	}
+
+	return nil
+}
+
 // retrySchedule is the wait before each retry of a logout token's delivery.
 // It spreads out, so relying parties that went down together aren't all
 // retried at once.
@@ -178,7 +389,11 @@ func StandardScopes() []passport.Scope {
 }
 
 func configFromEnv(env *config.Env) Config {
+	jwtBearer, envErr := jwtBearerFromEnv(env)
+
 	return Config{
+		JWTBearer:       JWTBearerConfig{IDJAG: jwtBearer},
+		envErr:          envErr,
 		Issuer:          env.String("OIDC_ISSUER", ""),
 		IDTokenLifetime: time.Duration(max(env.Int("OIDC_ID_TOKEN_MINUTES", 60), 1)) * time.Minute,
 		Scopes:          StandardScopes(),
@@ -226,6 +441,13 @@ func confirmFrom(value string) Confirm {
 
 // check reports a setting that can't work.
 func (c *Config) check() error {
+	if c.envErr != nil {
+		return c.envErr
+	}
+	c.JWTBearer.IDJAG.defaults()
+	if err := c.JWTBearer.IDJAG.check(); err != nil {
+		return err
+	}
 	switch c.EndSession.Confirm {
 	case ConfirmUnverified, ConfirmAlways, ConfirmNever:
 	default:

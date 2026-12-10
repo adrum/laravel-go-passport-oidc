@@ -1,6 +1,6 @@
 # OpenID Connect for Passport for Laravel for Go
 
-The OpenID Connect layer on [Passport for Laravel for Go](https://github.com/reusserdesign/laravel-go-passport), after [ronvanderheijden/openid-connect](https://github.com/ronvanderheijden/openid-connect) for Laravel Passport: ID tokens from the token endpoint, claims by scope, discovery, a userinfo endpoint, RP-Initiated Logout, and Back-Channel Logout.
+The OpenID Connect layer on [Passport for Laravel for Go](https://github.com/reusserdesign/laravel-go-passport), after [ronvanderheijden/openid-connect](https://github.com/ronvanderheijden/openid-connect) for Laravel Passport: ID tokens from the token endpoint, claims by scope, discovery, a userinfo endpoint, RP-Initiated Logout, Back-Channel Logout, and both sides of Identity Assertion JWT Authorization Grants (ID-JAGs): issuing them for other authorization servers, and accepting them from trusted IdPs.
 
 ID tokens are RS256 JWTs signed with Passport's keys and named by Passport's key ID, which the JWKS publishes, so relying parties find the key there.
 
@@ -232,7 +232,77 @@ Before asking the policy, the grant checks:
 
 The ID-JAG is signed with Passport's key and key ID, with the header `typ` `oauth-id-jag+jwt`, and carries `iss`, `sub`, `aud`, `client_id` (the client's ID at the other server), `jti`, `iat`, `exp`, `resource` and `scope` when set, and `auth_time`, `amr` and `acr` copied from the ID token. It lasts as long as the policy says, at most `OIDC_TOKEN_EXCHANGE_ID_JAG_MAX_TTL` seconds (300). The answer is `access_token`, `issued_token_type`, `token_type` `N_A` and `expires_in`, with `scope` when it differs from what was asked. Nothing is stored: `passportoidc.IDJAGIssued` is dispatched for each one, for an audit log.
 
-Discovery then lists the grant type in `grant_types_supported`, and `identity_chaining_requested_token_types_supported`.
+Discovery and the authorization server metadata then list the grant type in `grant_types_supported`, and `identity_chaining_requested_token_types_supported`.
+
+## Accepting ID-JAGs
+
+The provider can also play the other side: accept ID-JAGs that a trusted enterprise IdP issued, in the JWT bearer grant (RFC 7523), and answer with a Passport access token for its own user, bound to one of its resources, such as its MCP server:
+
+```
+POST /oauth/token
+grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer
+&assertion=<ID-JAG>
+&scope=<optional, a subset of the ID-JAG's scope>
+&resource=<optional, must match the ID-JAG's resource>
+```
+
+Turn it on, name the resources and the issuers to trust, and give a subject resolver, which finds the user an ID-JAG is for:
+
+```
+OIDC_JWT_BEARER_ID_JAG_ENABLED=true
+OIDC_JWT_BEARER_ID_JAG_RESOURCES=https://app.example.com/mcp
+OIDC_JWT_BEARER_ID_JAG_TRUSTED_ISSUERS=reusser-id
+OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_ISSUER=https://id.reusser.com
+OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_SUBJECT_CLAIM=public_id
+OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_ALLOW_EMAIL_FALLBACK=true
+```
+
+```go
+passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
+	cfg.JWTBearer.IDJAG.SubjectResolver = func(ctx context.Context, subject passportoidc.IDJAGSubject) (int64, error) {
+		user, err := model.Query[models.User]().WhereEq("reusser_id", subject.Subject).First(ctx)
+		if db.IsNotFound(err) && subject.EmailFallbackAllowed {
+			user, err = model.Query[models.User]().WhereEq("email", subject.Email).First(ctx)
+		}
+		if db.IsNotFound(err) {
+			return 0, nil
+		}
+
+		return user.ID, err
+	}
+})
+```
+
+Match on `Subject` first, the value of the issuer's subject claim, and on `Email` only when `EmailFallbackAllowed`: the issuer allows the fallback, and `email_verified` is JSON `true`, or the issuer is trusted not to need it. Return 0 when there's no user. The resolver may create the user, but two requests replaying one ID-JAG can both reach it, so find before creating. A user who may not connect the client, by `passport.Connector`, is refused too.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `OIDC_JWT_BEARER_ID_JAG_AUDIENCE` | the issuer | What an ID-JAG's `aud` must equal |
+| `OIDC_JWT_BEARER_ID_JAG_ALGORITHMS` | `RS256,ES256` | Also `RS384`, `RS512` or `ES384`. Never `none` or HMAC. |
+| `OIDC_JWT_BEARER_ID_JAG_LEEWAY` | `60` | Seconds of clock drift allowed on `exp`, `iat` and `nbf` |
+| `OIDC_JWT_BEARER_ID_JAG_MAX_LIFETIME` | `600` | The longest an ID-JAG may be valid for, in seconds |
+| `OIDC_JWT_BEARER_ID_JAG_RESOURCES` | none | The resources tokens may be for. Required. |
+| `OIDC_JWT_BEARER_ID_JAG_DEFAULT_RESOURCE` | none | The resource when neither the ID-JAG nor the request names one |
+| `OIDC_JWT_BEARER_ID_JAG_ISSUE_REFRESH_TOKEN` | `false` | Also issue a refresh token, which stays bound to the resource |
+| `OIDC_JWT_BEARER_ID_JAG_REQUIRE_CONFIDENTIAL_CLIENT` | `true` | Refuse clients without a secret |
+| `OIDC_JWT_BEARER_ID_JAG_JWKS_CACHE_TTL` | `3600` | Seconds an issuer's keys are kept |
+| `OIDC_JWT_BEARER_ID_JAG_ALLOW_PRIVATE_HOSTS` | `false` | Fetch issuers' metadata and keys from private addresses and over plain HTTP, in local development |
+| `OIDC_JWT_BEARER_ID_JAG_TRUSTED_ISSUERS` | none | The issuers to trust, by name. Required. |
+
+Each trusted issuer reads `OIDC_JWT_BEARER_ID_JAG_{NAME}_ISSUER` (required), `_JWKS_URI` (found from the issuer's RFC 8414 metadata, then its OpenID Connect discovery, unless set), `_ALLOWED_CLIENT_IDS` (any client unless set), `_SUBJECT_CLAIM` (`sub`), `_ALLOW_EMAIL_FALLBACK` and `_TRUST_UNVERIFIED_EMAIL`.
+
+Add `urn:ietf:params:oauth:grant-type:jwt-bearer` to the grant types of each client that presents ID-JAGs. Its ID must be the `client_id` the IdP puts in them for this provider.
+
+An ID-JAG is refused with `invalid_grant`, `The assertion is invalid.`, unless its header's `typ` is `oauth-id-jag+jwt` and its `alg` allowed; its `iss` is trusted; it has no `cnf`; a key the issuer publishes signed it; it has `iss`, `sub`, `aud`, `client_id`, `jti`, `exp` and `iat`; its `aud` names this server alone; it's current, and valid no longer than the maximum; and its `client_id` is the client that authenticated. The reason is logged, as one of `malformed`, `typ`, `alg`, `iss`, `cnf`, `kid`, `jwks`, `jwk`, `signature`, `claims`, `aud`, `exp`, `iat`, `nbf`, `lifetime`, `client_id`, `resource`, `scope` or `replay`, the same as [openid-connect](https://github.com/adrum/openid-connect)'s, with whose conformance cases the grant is tested. Then:
+
+- **`access_denied`:** a client the issuer doesn't allow, or a user the resolver doesn't find.
+- **`invalid_target`:** a resource that isn't one of the resources. It's the ID-JAG's, which the request may repeat but not change, or else the request's, or else the default.
+- **`invalid_scope`:** a requested scope that isn't in the ID-JAG's, or isn't one Passport knows.
+- **Replay:** the `jti` is spent last, in the cache, until the ID-JAG expires, so a request refused for its scope or resource can be corrected and sent again. Use a shared cache store when more than one server runs.
+
+The token's `aud` is the resource, so Passport's guard accepts it only on that resource's routes. With `openid` in its scopes, an ID token comes with it. Issuers' metadata and keys are fetched over HTTPS from public addresses only, checked as each connection is made, without following redirects.
+
+The authorization server metadata, at `/.well-known/oauth-authorization-server` and in discovery, then lists the grant type and `authorization_grant_profiles_supported`.
 
 ## Commands
 
@@ -264,6 +334,7 @@ logout := passportoidctest.VerifyLogoutToken(t, client, token, clientID)
 - The issuer is `OIDC_ISSUER`, `PASSPORT_ISSUER` or `APP_URL`, never the request's host.
 - Logout settings live in an `oidc_clients` table rather than columns the application adds to Passport's clients.
 - A logout token's address is checked as the provider connects, rather than by resolving its name first, which a name that resolves differently by then would get past.
+- ID-JAGs both ways, as openid-connect's `next` branch does: the token exchange that issues them, and the JWT bearer grant that accepts them.
 - Only the `code` response type, as Passport supports: no implicit or hybrid flows.
 - Not supported yet: `prompt=login`, `max_age`, `acr_values`, the `claims` request parameter, request objects, front-channel logout, and dynamic registration of logout URIs.
 

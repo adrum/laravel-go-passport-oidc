@@ -1,7 +1,8 @@
 // Package passportoidc is the OpenID Connect layer on Passport for Laravel
 // for Go, after ronvanderheijden/openid-connect for Laravel Passport: ID
 // tokens from the token endpoint, claims by scope, discovery, the userinfo
-// endpoint, RP-Initiated Logout, and Back-Channel Logout.
+// endpoint, RP-Initiated Logout, Back-Channel Logout, and ID-JAGs: issuing
+// them through a token exchange, and accepting them in the JWT bearer grant.
 //
 // Install it in bootstrap/app.go around the application's Passport, in place
 // of Passport itself:
@@ -63,6 +64,8 @@ type Server struct {
 	claims func(ctx context.Context, userID int64) (Claims, error)
 	// transport sends logout tokens.
 	transport func() http.RoundTripper
+	// idjag checks the ID-JAGs presented, while they're accepted.
+	idjag *idjagVerifier
 }
 
 // From returns the Server that ctx's application installed.
@@ -83,8 +86,9 @@ func (s *Server) Config() *Config {
 //	GET, POST    /oauth/userinfo                     bare, the user's claims
 //	GET, POST    /oauth/logout                       web, RP-Initiated Logout, when enabled
 //
-// With ID-JAGs enabled, it answers POST /oauth/token for the token exchange
-// grant type, ahead of Passport, which answers every other grant type.
+// While it issues or accepts ID-JAGs, it answers POST /oauth/token for the
+// token exchange or JWT bearer grant type, and the authorization server
+// metadata, ahead of Passport, which answers every other grant type.
 func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env())
 	for _, change := range o.configure {
@@ -108,10 +112,14 @@ func (o *OIDC[U]) Register(app *laravel.Registrar) error {
 		s.Command("oidc:prune").Daily()
 	})
 
-	if cfg.TokenExchange.IDJAG.Enabled {
-		// Passport answers /oauth/token, so the grant goes in front of it.
+	if cfg.JWTBearer.IDJAG.Enabled {
+		server.idjag = newIDJAGVerifier(cfg.JWTBearer.IDJAG)
+	}
+	if cfg.TokenExchange.IDJAG.Enabled || cfg.JWTBearer.IDJAG.Enabled {
+		// Passport answers /oauth/token and its metadata, so the ID-JAG
+		// grants go in front of it.
 		app.Middleware(func(m *laravel.Middleware) {
-			m.Global.Append(tokenExchange[U]{o: o})
+			m.Global.Append(tokenEndpoint[U]{o: o})
 		})
 	}
 

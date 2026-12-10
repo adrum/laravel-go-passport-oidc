@@ -139,7 +139,7 @@ func (SendLogoutToken) JobOptions() queue.Options {
 }
 
 // errPrivateAddress refuses a connection to a non-public address.
-var errPrivateAddress = errors.New("passportoidc: the back-channel logout URI resolves to a non-public address")
+var errPrivateAddress = errors.New("passportoidc: the address isn't public")
 
 func (j SendLogoutToken) Handle(ctx context.Context) error {
 	cfg := &From(ctx).config.BackchannelLogout

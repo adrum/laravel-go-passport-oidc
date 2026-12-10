@@ -229,6 +229,11 @@ func TestDiscoveryNamesTheTokenExchange(t *testing.T) {
 		t.Errorf("identity_chaining_requested_token_types_supported is %v", metadata["identity_chaining_requested_token_types_supported"])
 	}
 
+	rfc8414 := client.Get("/.well-known/oauth-authorization-server").AssertOK().JSON[map[string]any]()
+	if !slices.Contains(toStrings(rfc8414["grant_types_supported"]), passportoidc.GrantTypeTokenExchange) || rfc8414["identity_chaining_requested_token_types_supported"] == nil {
+		t.Errorf("the authorization server metadata is %v", rfc8414)
+	}
+
 	off := newApp(t, nil).Get("/.well-known/openid-configuration").AssertOK().JSON[map[string]any]()
 	if slices.Contains(toStrings(off["grant_types_supported"]), passportoidc.GrantTypeTokenExchange) || off["identity_chaining_requested_token_types_supported"] != nil {
 		t.Errorf("discovery names the token exchange while it's off: %v", off)
