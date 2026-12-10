@@ -204,3 +204,25 @@ func TestASignInTheProviderDidntSeeDoesntMeetMaxAge(t *testing.T) {
 	signIn(t, client, user)
 	codeFlow(t, client, clientID, uri)
 }
+
+func TestOnlyARealAuthorizationRequestSignsTheUserOut(t *testing.T) {
+	client := newApp(t, nil)
+	user := taylor(t, client)
+	signIn(t, client, user)
+	clientID := register(t, client)
+	client.Travel(time.Hour)
+
+	for name, uri := range map[string]string{
+		"an unknown client":           authorizeURL("9f3c0000-0000-0000-0000-000000000000", "openid", "max_age", "0"),
+		"a malformed client":          authorizeURL("bogus", "openid", "max_age", "0"),
+		"an unregistered redirect":    authorizeURL(clientID, "openid", "max_age", "0", "redirect_uri", "https://evil.example.com/callback"),
+		"an unknown client's acr":     authorizeURL("bogus", "openid", "acr_values", "urn:example:mfa"),
+		"prompt=none, unknown client": authorizeURL("bogus", "openid", "max_age", "0", "prompt", "none"),
+	} {
+		client.Get(uri)
+		client.Get("/home").AssertSee("Hello, Taylor")
+		if t.Failed() {
+			t.Fatalf("%s signed the user out", name)
+		}
+	}
+}
