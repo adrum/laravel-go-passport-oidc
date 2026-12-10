@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -99,11 +100,31 @@ func addIDToken(ctx context.Context, issuance *passport.Issuance) error {
 			}
 		}
 	}
+	if issuance.GrantType == "refresh_token" {
+		// A refreshed ID token says when and how the user first signed in
+		// (OpenID Connect Core section 12.2), as the token it replaces did.
+		signIn, err := signInBefore(ctx)
+		if err != nil {
+			return err
+		}
+		if signIn != nil {
+			details.authTime = signIn.AuthTime
+			details.amr = signIn.AMR.V
+			if signIn.ACR != nil {
+				details.acr = *signIn.ACR
+			}
+		}
+	}
 	token, err := From(ctx).idToken(ctx, issuance.Client, *issuance.UserID, issuance.Scopes, details)
 	if err != nil {
 		return err
 	}
 	issuance.Response["id_token"] = token
+	if details.authTime != nil && issuance.Token != nil {
+		if err := keepSignIn(ctx, issuance.Token.ID, details); err != nil {
+			return err
+		}
+	}
 
 	// Recorded now rather than at approval: this is when the client holds an
 	// ID token for the session, and so has something to log out of.
@@ -112,6 +133,62 @@ func addIDToken(ctx context.Context, issuance *passport.Issuance) error {
 	}
 
 	return nil
+}
+
+// signIn is when and how the user signed in for a grant, kept for each
+// access token that has a refresh token, so the ID tokens of the refreshes
+// can say so too.
+type signIn struct {
+	// ID is the grant's latest access token's.
+	ID       string            `json:"id"`
+	AuthTime *time.Time        `json:"auth_time"`
+	AMR      db.JSON[[]string] `json:"amr"`
+	ACR      *string           `json:"acr"`
+}
+
+func (signIn) TableName() string { return "oidc_sign_ins" }
+
+// keepSignIn records the sign-in behind the access token accessTokenID.
+func keepSignIn(ctx context.Context, accessTokenID string, details idTokenDetails) error {
+	record := signIn{ID: accessTokenID, AuthTime: details.authTime, AMR: db.NewJSON(details.amr)}
+	if details.acr != "" {
+		record.ACR = &details.acr
+	}
+
+	return model.Create(ctx, &record)
+}
+
+// signInBefore returns the sign-in behind the access token that a refresh
+// request's refresh token belonged to, or nil. Passport has already checked
+// the refresh token, and kept the request's form.
+func signInBefore(ctx context.Context) (*signIn, error) {
+	r, ok := ctx.(*web.Request)
+	if !ok {
+		return nil, nil
+	}
+	form, _ := r.Bind[struct {
+		RefreshToken string `json:"refresh_token"`
+	}]()
+	if form.RefreshToken == "" {
+		return nil, nil
+	}
+	sum := sha256.Sum256([]byte(form.RefreshToken))
+	refreshed, err := model.Query[passport.RefreshToken]().WhereEq("id", hex.EncodeToString(sum[:])).First(ctx)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	record, err := model.Query[signIn]().WhereEq("id", refreshed.AccessTokenID).First(ctx)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return &record, nil
 }
 
 // takeAuthorization returns and deletes the details kept for a code.

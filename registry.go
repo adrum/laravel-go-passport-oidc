@@ -57,7 +57,7 @@ type Prune struct{ hours int }
 
 func (*Prune) Name() string { return "oidc:prune" }
 func (*Prune) Description() string {
-	return "Delete expired sessions' records, unexchanged codes' details, and deleted clients' settings"
+	return "Delete expired sessions' records, unexchanged codes' details, purged grants' sign-ins, and deleted clients' settings"
 }
 
 func (c *Prune) Flags(f *flag.FlagSet) {
@@ -79,6 +79,11 @@ func (c *Prune) Run(ctx context.Context, out *console.Console) error {
 	if err != nil {
 		return err
 	}
+	// Passport purges the access tokens of ended and expired grants.
+	signIns, err := model.Query[signIn]().WhereNotIn("id", model.Query[passport.AccessToken]().Select("id")).Delete(ctx)
+	if err != nil {
+		return err
+	}
 	// Passport deletes clients, such as with passport:prune-clients, without
 	// knowing about their logout settings.
 	clients, err := model.Query[ClientSettings]().WhereNotIn("id", model.Query[passport.Client]().Select("id")).Delete(ctx)
@@ -86,7 +91,7 @@ func (c *Prune) Run(ctx context.Context, out *console.Console) error {
 		return err
 	}
 
-	out.Successf("Pruned %d session records untouched for %d hours, %d expired codes' details, and %d deleted clients' settings.", sessions, hours, codes, clients)
+	out.Successf("Pruned %d session records untouched for %d hours, %d expired codes' details, %d purged grants' sign-ins, and %d deleted clients' settings.", sessions, hours, codes, signIns, clients)
 
 	return nil
 }

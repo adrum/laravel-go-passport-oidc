@@ -42,7 +42,7 @@ Add `passportoidc.Reauthenticate` to the web middleware after `auth.Session`, so
 m.Web.Append(auth.Session[models.User]{}, passportoidc.Reauthenticate{})
 ```
 
-Then run the migrations, which add three tables beside Passport's:
+Then run the migrations, which add four tables beside Passport's:
 
 ```shell
 laravel migrate
@@ -126,11 +126,11 @@ A token response whose grant holds `openid` and acts for a user comes with an `i
 | --- | --- | --- | --- |
 | Authorization code | the authorization request's, if it sent one | yes | with back-channel logout |
 | Device code | no | the approving user's sign-in | no |
-| Refresh token | no | no | no |
+| Refresh token | no | the original sign-in's | no |
 
 Every ID token has `iss`, `sub` (the user's ID), `aud` and `azp` (the client's ID), `iat`, `exp`, and `at_hash` for the access token beside it. A client credentials token acts for no user, so it gets no ID token.
 
-The nonce travels through the consent screen in the session, and is kept with the code until it's exchanged.
+The nonce travels through the consent screen in the session, and is kept with the code until it's exchanged. A refreshed ID token says when and how the user first signed in, as OpenID Connect Core section 12.2 asks, through every refresh, so an ID-JAG exchanged for one does too.
 
 ### Signing in again
 
@@ -325,7 +325,7 @@ The authorization server metadata, at `/.well-known/oauth-authorization-server` 
 | Command | |
 | --- | --- |
 | `oidc:client --client=ID [--post-logout-redirect-uri=...]... [--backchannel-logout-uri=...] [--backchannel-logout-session-required] [--clear-post-logout-redirect-uris] [--clear-backchannel-logout-uri]` | Set a client's logout registration. |
-| `oidc:prune [--hours=N]` | Delete session records untouched for `N` hours (twice `SESSION_LIFETIME` unless set), details of codes never exchanged, and the settings of clients Passport deleted. Scheduled daily. |
+| `oidc:prune [--hours=N]` | Delete session records untouched for `N` hours (twice `SESSION_LIFETIME` unless set), details of codes never exchanged, the sign-ins of grants whose tokens Passport purged, and the settings of clients Passport deleted. Scheduled daily. |
 
 ## Testing an application
 

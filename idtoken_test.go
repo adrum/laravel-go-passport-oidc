@@ -241,11 +241,38 @@ func TestARefreshIssuesAnIDTokenWithoutTheNonce(t *testing.T) {
 	}
 	// Section 12.2: no nonce. And no sid, since the session it would name
 	// may be long gone.
-	for _, name := range []string{"nonce", "sid", "auth_time"} {
+	for _, name := range []string{"nonce", "sid"} {
 		if _, ok := claims[name]; ok {
 			t.Errorf("the refreshed ID token has %s", name)
 		}
 	}
+}
+
+func TestARefreshedIDTokenSaysWhenAndHowTheUserFirstSignedIn(t *testing.T) {
+	client := newApp(t, nil)
+	user := taylor(t, client)
+	signInWith(t, client, user, "urn:example:mfa", "pwd", "otp")
+	clientID := register(t, client)
+	code := authorize(t, client, authorizeURL(clientID, "openid"))
+	tokens := exchange(client, clientID, code).AssertOK().JSON[map[string]any]()
+	first := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
+
+	// Section 12.2: the original sign-in, through every refresh.
+	for range 2 {
+		client.Travel(time.Hour)
+		tokens = refresh(client, clientID, tokens["refresh_token"].(string)).AssertOK().JSON[map[string]any]()
+		claims := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
+		if claims["auth_time"] != first["auth_time"] || !slices.Equal(toStrings(claims["amr"]), []string{"pwd", "otp"}) || claims["acr"] != "urn:example:mfa" {
+			t.Fatalf("the refreshed ID token says auth_time %v (want %v), amr %v and acr %v", claims["auth_time"], first["auth_time"], claims["amr"], claims["acr"])
+		}
+	}
+
+	// Once Passport purges the grant's tokens, so does oidc:prune.
+	if _, err := model.Query[passport.AccessToken]().Delete(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.Command("oidc:prune").AssertSuccessful()
+	client.AssertDatabaseCount("oidc_sign_ins", 0)
 }
 
 func TestTheIssuerComesFromOIDCIssuer(t *testing.T) {
