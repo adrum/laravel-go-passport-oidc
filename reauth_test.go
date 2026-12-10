@@ -226,3 +226,16 @@ func TestOnlyARealAuthorizationRequestSignsTheUserOut(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptNoneShowsARegisteredClientAPageWhenAnyRedirectDomainIsAllowed(t *testing.T) {
+	client := newApp(t, nil, laraveltestEnv("PASSPORT_REDIRECT_DOMAINS", "*"))
+	signIn(t, client, taylor(t, client))
+	clientID := register(t, client)
+	client.Travel(time.Hour)
+
+	res := client.WithoutRedirects().Get(authorizeURL(clientID, "openid", "max_age", "60", "prompt", "none")).AssertBadRequest()
+	if location := res.Header.Get("Location"); location != "" {
+		t.Errorf("login_required redirected to %s", location)
+	}
+	client.Get("/home").AssertSee("Hello, Taylor")
+}

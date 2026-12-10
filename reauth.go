@@ -81,7 +81,7 @@ func (Reauthenticate) Handle(r *web.Request, next web.Next) *web.Response {
 	// Only a request from a live client to a redirect URI it registered
 	// may sign the user out, or any page could do it with a link. Passport
 	// refuses the others.
-	redirect, err := registeredRedirect(r, query)
+	client, redirect, err := registeredRedirect(r, query)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -92,6 +92,14 @@ func (Reauthenticate) Handle(r *web.Request, next web.Next) *web.Response {
 		if !stale {
 			// acr_values only asks, and the user can't be asked to sign in.
 			return next(r)
+		}
+
+		// With any redirect domain allowed, anyone can register a client
+		// that sends users anywhere, so Passport shows a registered
+		// client's errors as a page rather than redirecting, and so does
+		// this.
+		if client.Registered && slices.Contains(passport.From(r).Config().Registration.RedirectDomains, "*") {
+			return web.Abortf(http.StatusBadRequest, "The user must sign in again.")
 		}
 
 		return loginRequired(r, query, redirect)
@@ -124,26 +132,27 @@ func maxAgeOf(query url.Values) (int64, bool) {
 	return seconds, true
 }
 
-// registeredRedirect returns where the authorization request's answer goes,
-// when its client is live and registered that redirect URI, or nil.
-func registeredRedirect(r *web.Request, query url.Values) (*url.URL, error) {
+// registeredRedirect returns the authorization request's client and where
+// its answer goes, when the client is live and registered that redirect URI,
+// or a nil URL.
+func registeredRedirect(r *web.Request, query url.Values) (*passport.Client, *url.URL, error) {
 	client, err := passport.FindClient(r, query.Get("client_id"))
 	if client == nil || err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	redirect := query.Get("redirect_uri")
 	if redirect == "" && len(client.RedirectURIs.V) == 1 {
 		redirect = client.RedirectURIs.V[0]
 	}
 	if redirect == "" || !slices.Contains(client.RedirectURIs.V, redirect) {
-		return nil, nil
+		return client, nil, nil
 	}
 	target, err := url.Parse(redirect)
 	if err != nil {
-		return nil, nil
+		return client, nil, nil
 	}
 
-	return target, nil
+	return client, target, nil
 }
 
 // loginRequired redirects to the client with login_required.
