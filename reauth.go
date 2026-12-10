@@ -63,15 +63,17 @@ func (Reauthenticate) Handle(r *web.Request, next web.Next) *web.Response {
 	if at, ok := r.Session().Pull[int64](reauthenticatedAtKey); ok {
 		// They were signed out and are signed in again, so this is that
 		// sign-in, even if the login page didn't call Authenticated.
-		if session.AuthTime < at {
-			session.AuthTime = now
+		if session.AuthTime < at || session.Estimated {
+			session.AuthTime, session.Estimated = max(session.AuthTime, now), false
 			r.Session().Put(sessionKey, session)
 		}
 		r.Session().Forget(requestedACRKey)
 
 		return next(r)
 	}
-	stale := hasMaxAge && now-session.AuthTime > maxAge
+	// A sign-in the provider didn't see, such as by a remember cookie, is
+	// as old as max_age can't trust.
+	stale := hasMaxAge && (session.Estimated || now-session.AuthTime > maxAge)
 	weak := len(acrValues) > 0 && !slices.Contains(acrValues, session.ACR)
 	if !stale && !weak {
 		return next(r)

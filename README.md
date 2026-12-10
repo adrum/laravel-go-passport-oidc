@@ -138,6 +138,8 @@ An authorization request may ask for a recent sign-in with `max_age`, in seconds
 
 `acr_values` only asks, so the user is sent to sign in once: whatever `acr` they sign in with then goes in the ID token, and the relying party decides whether it's enough. The login page can read `passportoidc.RequestedACR(r)` to ask for a stronger sign-in, such as a second factor, and record what it got with `passportoidc.AuthenticatedWithACR`. A login page that doesn't call `Authenticated` still counts as the new sign-in.
 
+A sign-in the provider didn't see, such as one by a remember cookie, which starts a session without the provider's record of it, doesn't meet `max_age`: the user is asked to sign in.
+
 With `prompt=none`, a user whose sign-in is older than `max_age` gets `login_required`, since they can't be asked to sign in.
 
 An authorization request with `max_age` or `acr_values` can't be approved while the middleware isn't installed, rather than being answered without them.

@@ -184,3 +184,23 @@ func TestMaxAgeNeedsReauthenticate(t *testing.T) {
 		t.Error("a request without max_age or acr_values wasn't approved")
 	}
 }
+
+func TestASignInTheProviderDidntSeeDoesntMeetMaxAge(t *testing.T) {
+	client := newApp(t, nil)
+	user := taylor(t, client)
+	signIn(t, client, user)
+	clientID := register(t, client)
+	client.Post("/forget-sign-in", nil).AssertOK()
+
+	// Without max_age, the session is taken as it is.
+	codeFlow(t, client, clientID, authorizeURL(clientID, "openid"))
+
+	// With it, the time the provider first saw the session isn't a sign-in.
+	client.Post("/forget-sign-in", nil).AssertOK()
+	uri := authorizeURL(clientID, "openid", "max_age", "3600")
+	if res := client.Get(uri); !sentToLogIn(res) {
+		t.Fatalf("a sign-in the provider didn't see met max_age: %d", res.Status)
+	}
+	signIn(t, client, user)
+	codeFlow(t, client, clientID, uri)
+}
