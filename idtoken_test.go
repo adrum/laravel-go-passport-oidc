@@ -149,6 +149,27 @@ func TestCustomClaimSetsAddScopes(t *testing.T) {
 	}
 }
 
+func TestAnOpenIDClaimSetReleasesToEveryIDToken(t *testing.T) {
+	client := newApp(t, func(cfg *passportoidc.Config) {
+		cfg.ClaimSets = append(cfg.ClaimSets, passportoidc.ClaimSet{Scope: "openid", Claims: []string{"company_name", "sub"}})
+	})
+	user := taylor(t, client)
+	clientID, tokens := connect(t, client, user, "openid")
+	claims := passportoidctest.VerifyIDToken(t, client, tokens["id_token"].(string), clientID)
+
+	if claims["company_name"] != "Laravel" {
+		t.Errorf("openid releases company_name %v", claims["company_name"])
+	}
+	if claims["sub"] != strconv.FormatInt(user.ID, 10) {
+		t.Errorf("an openid claim set replaced sub with %v", claims["sub"])
+	}
+	if claims["email"] != nil {
+		t.Errorf("openid alone released email %v", claims["email"])
+	}
+	bearer(client, "GET", "/oauth/userinfo", tokens["access_token"]).AssertOK().
+		AssertJSONPath("company_name", "Laravel")
+}
+
 func toStrings(value any) []string {
 	var out []string
 	items, _ := value.([]any)

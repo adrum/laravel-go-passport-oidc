@@ -38,7 +38,9 @@ type Config struct {
 	// releases, added to the standard ones (profile, email, address and
 	// phone), which they can't replace. A claim set's scope is registered
 	// with Passport, described by its name, unless the application
-	// registers it first.
+	// registers it first. A claim set for openid releases its claims to
+	// every ID token and userinfo answer, such as an ID of the user's that
+	// isn't their sub.
 	ClaimSets []ClaimSet
 
 	// Discovery serves /.well-known/openid-configuration. OIDC_DISCOVERY
@@ -205,7 +207,7 @@ func (c *Config) check() error {
 		switch {
 		case set.Scope == "" || strings.ContainsAny(set.Scope, " \t\n"):
 			return fmt.Errorf("passportoidc: the claim set scope %q isn't a scope", set.Scope)
-		case set.Scope == ScopeOpenID || slices.ContainsFunc(StandardClaimSets(), func(standard ClaimSet) bool { return standard.Scope == set.Scope }):
+		case slices.ContainsFunc(StandardClaimSets(), func(standard ClaimSet) bool { return standard.Scope == set.Scope }):
 			return fmt.Errorf("passportoidc: the claim set %q would replace a standard scope, which can't be changed", set.Scope)
 		case seen[set.Scope]:
 			return fmt.Errorf("passportoidc: there are two claim sets for %q", set.Scope)

@@ -104,6 +104,12 @@ passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
 })
 ```
 
+A claim set for `openid` itself releases its claims with every ID token and userinfo answer, such as an ID of the user's other than `sub`:
+
+```go
+cfg.ClaimSets = append(cfg.ClaimSets, passportoidc.ClaimSet{Scope: "openid", Claims: []string{"public_id"}})
+```
+
 The provider sets `iss`, `sub`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `azp`, `at_hash` and `sid` itself, and a user's claims can't replace them.
 
 ## ID tokens

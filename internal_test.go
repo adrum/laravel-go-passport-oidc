@@ -61,7 +61,7 @@ func TestReleaseOnlyGivesTheScopesClaims(t *testing.T) {
 }
 
 func TestClaimSetsCantReplaceStandardScopes(t *testing.T) {
-	for _, scope := range []string{"profile", "email", "address", "phone", "openid", "two words"} {
+	for _, scope := range []string{"profile", "email", "address", "phone", "two words"} {
 		cfg := configFromEnv(config.NewEnv(nil))
 		cfg.ClaimSets = []ClaimSet{{Scope: scope, Claims: []string{"x"}}}
 		if err := cfg.check(); err == nil {
