@@ -5,7 +5,10 @@ import (
 	"strconv"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
+
+	passport "github.com/reusserdesign/laravel-go-passport"
 )
 
 func TestUserInfoReturnsTheClaimsTheScopesRelease(t *testing.T) {
@@ -60,5 +63,16 @@ func TestUserInfoRefusesUsersWhoMayNoLongerConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	bearer(client, "GET", "/oauth/userinfo", tokens["access_token"]).AssertUnauthorized()
+}
+
+func TestUserInfoRefusesTokensOfRevokedClients(t *testing.T) {
+	client := newApp(t, nil)
+	clientID, tokens := connect(t, client, taylor(t, client), "openid")
+	bearer(client, "GET", "/oauth/userinfo", tokens["access_token"]).AssertOK()
+
+	if _, err := model.Query[passport.Client]().WhereEq("id", clientID).Update(client.Context(), db.Values{"revoked": true}); err != nil {
+		t.Fatal(err)
+	}
 	bearer(client, "GET", "/oauth/userinfo", tokens["access_token"]).AssertUnauthorized()
 }
