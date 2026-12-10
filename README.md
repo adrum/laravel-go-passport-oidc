@@ -23,7 +23,7 @@ Packages: []laravel.Package{
 },
 ```
 
-It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply.
+It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply, including Laravel for Go v0.3.0's: the user type implements `auth.Authenticatable`.
 
 In the application's login handler, record when and how the user signed in, for the `auth_time` and `amr` of their ID tokens. The methods are [RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)'s, such as `pwd`, `otp`, `mfa` and `hwk`:
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/event"
 	"go.laravel.com/hash"
@@ -158,7 +159,7 @@ func noStore(res *web.Response) *web.Response {
 // the ID-JAG grants that are on, the token exchange and the JWT bearer
 // grant, and the authorization server metadata, which names them. It passes
 // every other request on to Passport.
-type tokenEndpoint[U any] struct {
+type tokenEndpoint[U auth.Authenticatable] struct {
 	o *OIDC[U]
 }
 

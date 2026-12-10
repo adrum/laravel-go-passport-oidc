@@ -74,10 +74,10 @@ func VerifyLogoutToken(t testing.TB, c *laraveltest.Client, token, clientID stri
 // IDToken returns an ID token for client about user, with the claims scopes
 // release, as the token endpoint would issue on a refresh. Send it as an
 // id_token_hint to test the end session endpoint.
-func IDToken[U any](t testing.TB, c *laraveltest.Client, client *passport.Client, user *U, scopes ...string) string {
+func IDToken[U auth.Authenticatable](t testing.TB, c *laraveltest.Client, client *passport.Client, user *U, scopes ...string) string {
 	t.Helper()
 	ctx := c.Context()
-	key := auth.ID(auth.WithUser(ctx, user))
+	key := (*user).AuthIdentifier()
 	userID, err := strconv.ParseInt(key, 10, 64)
 	if err != nil {
 		t.Fatalf("passportoidctest: the user's ID %q isn't an integer, which Passport needs", key)

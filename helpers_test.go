@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,24 @@ func (u User) OpenIDClaims(context.Context) (passportoidc.Claims, error) {
 	}
 
 	return claims, nil
+}
+
+func (u User) AuthIdentifier() string { return strconv.FormatInt(u.ID, 10) }
+
+func (u User) AuthPassword() string {
+	if u.Password == nil {
+		return ""
+	}
+
+	return *u.Password
+}
+
+func (u User) AuthRememberToken() string {
+	if u.RememberToken == nil {
+		return ""
+	}
+
+	return *u.RememberToken
 }
 
 func (u User) MayConnect(context.Context, *passport.Client) bool {

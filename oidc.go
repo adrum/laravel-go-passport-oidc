@@ -26,6 +26,7 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
@@ -38,7 +39,7 @@ import (
 )
 
 // OIDC is the package, around the Passport of the application's user type U.
-type OIDC[U any] struct {
+type OIDC[U auth.Authenticatable] struct {
 	passport  *passport.Passport[U]
 	configure []func(cfg *Config)
 	// config is the settings the last Register read.
@@ -48,7 +49,7 @@ type OIDC[U any] struct {
 // New returns the package, which installs p with OpenID Connect added: its
 // scopes, the nonce, and the hooks that issue ID tokens. Each configure
 // function changes the settings read from the environment.
-func New[U any](p *passport.Passport[U], configure ...func(cfg *Config)) *OIDC[U] {
+func New[U auth.Authenticatable](p *passport.Passport[U], configure ...func(cfg *Config)) *OIDC[U] {
 	o := &OIDC[U]{passport: p, configure: configure}
 	p.Configure(o.extendPassport)
 
@@ -214,4 +215,11 @@ func codeLifetime(ctx context.Context) time.Duration {
 	return max(cfg.AuthCodeLifetime, cfg.DeviceCodeLifetime)
 }
 
-var _ laravel.Package = (*OIDC[struct{}])(nil)
+var _ laravel.Package = (*OIDC[noUser])(nil)
+
+// noUser stands in for an application's user type.
+type noUser struct{}
+
+func (noUser) AuthIdentifier() string    { return "" }
+func (noUser) AuthPassword() string      { return "" }
+func (noUser) AuthRememberToken() string { return "" }
