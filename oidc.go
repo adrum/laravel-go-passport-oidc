@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	laravel "go.laravel.com"
@@ -66,6 +67,10 @@ type Server struct {
 	transport func() http.RoundTripper
 	// idjag checks the ID-JAGs presented, while they're accepted.
 	idjag *idjagVerifier
+	// reauthenticating is set once Reauthenticate has run, so an
+	// authorization request with max_age or acr_values isn't approved
+	// without it.
+	reauthenticating atomic.Bool
 }
 
 // From returns the Server that ctx's application installed.
@@ -164,8 +169,10 @@ func (o *OIDC[U]) extendPassport(cfg *passport.Config) {
 		}
 	}
 
-	if !slices.Contains(cfg.Hooks.Parameters, "nonce") {
-		cfg.Hooks.Parameters = append(cfg.Hooks.Parameters, "nonce")
+	for _, name := range []string{"nonce", "max_age", "acr_values"} {
+		if !slices.Contains(cfg.Hooks.Parameters, name) {
+			cfg.Hooks.Parameters = append(cfg.Hooks.Parameters, name)
+		}
 	}
 	approved, issuing := cfg.Hooks.Approved, cfg.Hooks.Issuing
 	cfg.Hooks.Approved = func(r *web.Request, approval passport.Approval) error {

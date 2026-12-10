@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"slices"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
@@ -24,34 +25,47 @@ type opSession struct {
 	UserID string `json:"user_id"`
 	// AuthTime is when they signed in, in seconds since the epoch.
 	AuthTime int64 `json:"auth_time"`
+	// AMR are the methods they signed in with, and ACR the assurance level
+	// that reached, as the application named them.
+	AMR []string `json:"amr,omitempty"`
+	ACR string   `json:"acr,omitempty"`
 }
 
 // Authenticated records that the signed-in user authenticated just now, for
-// the auth_time of their ID tokens. Call it after auth.Attempt or
-// auth.Login succeeds:
+// the auth_time of their ID tokens, and the methods they used, for amr (RFC
+// 8176 names them, such as pwd, otp, mfa and hwk). Call it after
+// auth.Attempt or auth.Login succeeds:
 //
 //	if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
 //		return web.Fail(err)
 //	}
-//	passportoidc.Authenticated(r)
+//	passportoidc.Authenticated(r, "pwd")
 //
 // Without it, auth_time is when the provider first saw the session signed
-// in, at the user's first approval.
-func Authenticated(r *web.Request) {
+// in, at the user's first approval, and ID tokens have no amr.
+func Authenticated(r *web.Request, amr ...string) {
+	AuthenticatedWithACR(r, "", amr...)
+}
+
+// AuthenticatedWithACR is [Authenticated] with the assurance level the
+// sign-in reached, the acr of the user's ID tokens, such as one that a
+// relying party's acr_values asks for:
+//
+//	passportoidc.AuthenticatedWithACR(r, "urn:example:mfa", "pwd", "otp", "mfa")
+func AuthenticatedWithACR(r *web.Request, acr string, amr ...string) {
 	if !r.HasSession() || !auth.Check(r) {
 		return
 	}
 	now := date.Now(r).Unix()
 	current, ok := r.Session().Value[opSession](sessionKey)
-	if ok && current.UserID == auth.ID(r) {
-		// The same session, signed in again: keep its sid, which relying
-		// parties already hold.
-		current.AuthTime = now
-		r.Session().Put(sessionKey, current)
-
-		return
+	if !ok || current.UserID != auth.ID(r) {
+		current = opSession{ID: newSessionID(), UserID: auth.ID(r)}
 	}
-	r.Session().Put(sessionKey, opSession{ID: newSessionID(), UserID: auth.ID(r), AuthTime: now})
+	// The same session, signed in again, keeps its sid, which relying
+	// parties already hold.
+	current.AuthTime, current.AMR, current.ACR = now, slices.Clone(amr), acr
+	r.Session().Put(sessionKey, current)
+	r.Session().Forget(requestedACRKey)
 }
 
 // sessionOf returns the provider's details of the signed-in user's session,

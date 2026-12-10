@@ -105,6 +105,14 @@ func newApp(t testing.TB, configure func(cfg *passportoidc.Config), with ...lara
 func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
+	return newAppWith(t, pkg, true, with...)
+}
+
+// newAppWith builds a host application, with passportoidc.Reauthenticate in
+// its web middleware when reauthenticate is set.
+func newAppWith(t testing.TB, pkg laravel.Package, reauthenticate bool, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
 	with = append([]laraveltest.Option{
 		// PASSPORT_OIDC_TEST_DATABASE_URL runs the tests on another database,
 		// such as a Postgres or MySQL database kept for them, which they wipe.
@@ -118,6 +126,9 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 		Migrations: []db.Migration{{Name: "0001_01_01_000000_create_users_table", Run: createUsersTable}},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			m.Web.Append(auth.Session[User]{})
+			if reauthenticate {
+				m.Web.Append(passportoidc.Reauthenticate{})
+			}
 			m.Web.Append(inertia.Middleware{})
 		},
 		Routes: laravel.Routes{
@@ -131,6 +142,9 @@ func newAppFor(t testing.TB, pkg laravel.Package, with ...laraveltest.Option) *l
 				route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
 				route.Post("/login", logIn)
 				route.Post("/logout", logOut)
+				route.Get("/requested-acr", func(r *web.Request) *web.Response {
+					return web.JSON(append([]string{}, passportoidc.RequestedACR(r)...))
+				})
 				route.Get("/home", func(r *web.Request) *web.Response {
 					if user := r.User[User](); user != nil {
 						return web.Text("Hello, " + user.Name)
@@ -149,10 +163,13 @@ func me(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"id": user.ID, "email": user.Email})
 }
 
-// logIn signs a user in by email alone, as a test login.
+// logIn signs a user in by email alone, as a test login, with the methods
+// in amr, separated by commas, and the acr, if any.
 func logIn(r *web.Request) *web.Response {
 	form, _ := r.Bind[struct {
 		Email string `json:"email"`
+		AMR   string `json:"amr"`
+		ACR   string `json:"acr"`
 	}]()
 	user, err := model.Query[User]().WhereEq("email", form.Email).First(r)
 	if err != nil {
@@ -161,7 +178,11 @@ func logIn(r *web.Request) *web.Response {
 	if err := auth.Login(r, &user, false); err != nil {
 		return web.Fail(err)
 	}
-	passportoidc.Authenticated(r)
+	var amr []string
+	if form.AMR != "" {
+		amr = strings.Split(form.AMR, ",")
+	}
+	passportoidc.AuthenticatedWithACR(r, form.ACR, amr...)
 
 	return web.Text("Signed in")
 }

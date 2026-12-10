@@ -200,7 +200,7 @@ func TestAnIDJAGCarriesHowTheUserSignedIn(t *testing.T) {
 	hub := idjagClient(t, client, false)
 
 	// The code flow, which other grants still take through Passport.
-	signIn(t, client, user)
+	signInWith(t, client, user, "urn:example:mfa", "pwd", "otp")
 	code := authorize(t, client, authorizeURL(hub.ID.String(), "openid"))
 	credentials := base64.StdEncoding.EncodeToString([]byte(hub.ID.String() + ":" + idjagSecret))
 	tokens := client.NewBrowser().WithHeader("Authorization", "Basic "+credentials).Post("/oauth/token", url.Values{
@@ -214,6 +214,9 @@ func TestAnIDJAGCarriesHowTheUserSignedIn(t *testing.T) {
 	claims := verifyIDJAG(t, client, answer["access_token"].(string))
 	if _, ok := claims["auth_time"].(float64); !ok {
 		t.Errorf("the ID-JAG has no auth_time: %v", claims)
+	}
+	if !slices.Equal(toStrings(claims["amr"]), []string{"pwd", "otp"}) || claims["acr"] != "urn:example:mfa" {
+		t.Errorf("the ID-JAG says amr %v and acr %v", claims["amr"], claims["acr"])
 	}
 }
 

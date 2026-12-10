@@ -32,7 +32,10 @@ type authorization struct {
 	// logout is on.
 	SessionID *string    `json:"session_id"`
 	AuthTime  *time.Time `json:"auth_time"`
-	ExpiresAt time.Time  `json:"expires_at"`
+	// AMR and ACR are how the user signed in.
+	AMR       db.JSON[[]string] `json:"amr"`
+	ACR       *string           `json:"acr"`
+	ExpiresAt time.Time         `json:"expires_at"`
 }
 
 func (authorization) TableName() string { return "oidc_authorizations" }
@@ -43,12 +46,21 @@ func remember(r *web.Request, approval passport.Approval) error {
 	if !slices.Contains(approval.Scopes, ScopeOpenID) {
 		return nil
 	}
+	if approval.Parameters["max_age"] != "" || approval.Parameters["acr_values"] != "" {
+		if !From(r).reauthenticating.Load() {
+			return errors.New("passportoidc: an authorization request asked for max_age or acr_values, which need passportoidc.Reauthenticate in the web middleware after auth.Session")
+		}
+	}
 	session := sessionOf(r)
 	authTime := time.Unix(session.AuthTime, 0)
 	record := authorization{
 		ID:        approval.CodeID,
 		AuthTime:  &authTime,
+		AMR:       db.NewJSON(session.AMR),
 		ExpiresAt: date.Now(r).Add(codeLifetime(r)),
+	}
+	if session.ACR != "" {
+		record.ACR = &session.ACR
 	}
 	// A device never visits the authorization endpoint, so it sends no nonce,
 	// and its session is the browser's that approved it rather than its own:
@@ -81,6 +93,10 @@ func addIDToken(ctx context.Context, issuance *passport.Issuance) error {
 			details.nonce = record.Nonce
 			details.sessionID = record.SessionID
 			details.authTime = record.AuthTime
+			details.amr = record.AMR.V
+			if record.ACR != nil {
+				details.acr = *record.ACR
+			}
 		}
 	}
 	token, err := From(ctx).idToken(ctx, issuance.Client, *issuance.UserID, issuance.Scopes, details)
@@ -120,6 +136,8 @@ type idTokenDetails struct {
 	nonce       *string
 	sessionID   *string
 	authTime    *time.Time
+	amr         []string
+	acr         string
 }
 
 // idToken signs an ID token for client about the user userID, with the
@@ -156,6 +174,12 @@ func (s *Server) idToken(ctx context.Context, client *passport.Client, userID in
 	}
 	if details.nonce != nil {
 		claims["nonce"] = *details.nonce
+	}
+	if len(details.amr) > 0 {
+		claims["amr"] = details.amr
+	}
+	if details.acr != "" {
+		claims["acr"] = details.acr
 	}
 	if details.sessionID != nil {
 		claims["sid"] = *details.sessionID

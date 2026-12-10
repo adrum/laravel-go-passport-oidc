@@ -89,7 +89,7 @@ func release(sets []ClaimSet, scopes []string, claims Claims) Claims {
 
 // supportedClaims names every claim the provider may give, for discovery.
 func supportedClaims(sets []ClaimSet) []string {
-	names := []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "azp", "at_hash"}
+	names := []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "azp", "at_hash", "amr", "acr"}
 	for _, set := range sets {
 		for _, name := range set.Claims {
 			if !slices.Contains(names, name) {

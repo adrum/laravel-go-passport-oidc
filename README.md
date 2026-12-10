@@ -25,16 +25,22 @@ Packages: []laravel.Package{
 
 It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply.
 
-In the application's login handler, record when the user signed in, for the `auth_time` of their ID tokens:
+In the application's login handler, record when and how the user signed in, for the `auth_time` and `amr` of their ID tokens. The methods are [RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)'s, such as `pwd`, `otp`, `mfa` and `hwk`:
 
 ```go
 if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
 	return web.Fail(err)
 }
-passportoidc.Authenticated(r)
+passportoidc.Authenticated(r, "pwd")
 ```
 
-Without it, `auth_time` is when the provider first saw the session signed in, at the user's first approval.
+`passportoidc.AuthenticatedWithACR(r, acr, methods...)` also records the assurance level the sign-in reached, for `acr`. Without either, `auth_time` is when the provider first saw the session signed in, at the user's first approval, and ID tokens have no `amr` or `acr`.
+
+Add `passportoidc.Reauthenticate` to the web middleware after `auth.Session`, so authorization requests' `max_age` and `acr_values` are honored (see [Signing in again](#signing-in-again)):
+
+```go
+m.Web.Append(auth.Session[models.User]{}, passportoidc.Reauthenticate{})
+```
 
 Then run the migrations, which add three tables beside Passport's:
 
@@ -110,21 +116,31 @@ A claim set for `openid` itself releases its claims with every ID token and user
 cfg.ClaimSets = append(cfg.ClaimSets, passportoidc.ClaimSet{Scope: "openid", Claims: []string{"public_id"}})
 ```
 
-The provider sets `iss`, `sub`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `azp`, `at_hash` and `sid` itself, and a user's claims can't replace them.
+The provider sets `iss`, `sub`, `aud`, `exp`, `iat`, `auth_time`, `amr`, `acr`, `nonce`, `azp`, `at_hash` and `sid` itself, and a user's claims can't replace them.
 
 ## ID tokens
 
 A token response whose grant holds `openid` and acts for a user comes with an `id_token`:
 
-| Grant | `nonce` | `auth_time` | `sid` |
+| Grant | `nonce` | `auth_time`, `amr`, `acr` | `sid` |
 | --- | --- | --- | --- |
 | Authorization code | the authorization request's, if it sent one | yes | with back-channel logout |
-| Device code | no | when the approving user signed in | no |
+| Device code | no | the approving user's sign-in | no |
 | Refresh token | no | no | no |
 
 Every ID token has `iss`, `sub` (the user's ID), `aud` and `azp` (the client's ID), `iat`, `exp`, and `at_hash` for the access token beside it. A client credentials token acts for no user, so it gets no ID token.
 
 The nonce travels through the consent screen in the session, and is kept with the code until it's exchanged.
+
+### Signing in again
+
+An authorization request may ask for a recent sign-in with `max_age`, in seconds, or for a particular assurance level with `acr_values`. `passportoidc.Reauthenticate` honors both: a signed-in user who authenticated longer ago than `max_age`, or whose `acr` isn't one `acr_values` names, is signed out and sent to the `login` route, which returns them to the request once they sign in. Their session's `sid` carries over, so relying parties aren't sent logout tokens.
+
+`acr_values` only asks, so the user is sent to sign in once: whatever `acr` they sign in with then goes in the ID token, and the relying party decides whether it's enough. The login page can read `passportoidc.RequestedACR(r)` to ask for a stronger sign-in, such as a second factor, and record what it got with `passportoidc.AuthenticatedWithACR`. A login page that doesn't call `Authenticated` still counts as the new sign-in.
+
+With `prompt=none`, a user whose sign-in is older than `max_age` gets `login_required`, since they can't be asked to sign in.
+
+An authorization request with `max_age` or `acr_values` can't be approved while the middleware isn't installed, rather than being answered without them.
 
 ## Endpoints
 
@@ -329,14 +345,14 @@ logout := passportoidctest.VerifyLogoutToken(t, client, token, clientID)
 
 - The same features: ID tokens for the authorization code, refresh token and device code grants, the nonce, claim sets by scope with custom ones, discovery, JWKS with an RFC 7638 `kid`, RP-Initiated Logout with conditional confirmation, Back-Channel Logout with a session-to-client registry and pruning, and one issuer everywhere.
 - A userinfo endpoint is included, rather than left to the application.
-- ID tokens also carry `auth_time`, `azp` and `at_hash`.
+- ID tokens also carry `auth_time`, `amr`, `acr`, `azp` and `at_hash`, and authorization requests' `max_age` and `acr_values` are honored.
 - RS256 only, with Passport's keys, where the PHP package's signer is configurable.
 - The issuer is `OIDC_ISSUER`, `PASSPORT_ISSUER` or `APP_URL`, never the request's host.
 - Logout settings live in an `oidc_clients` table rather than columns the application adds to Passport's clients.
 - A logout token's address is checked as the provider connects, rather than by resolving its name first, which a name that resolves differently by then would get past.
 - ID-JAGs both ways, as openid-connect's `next` branch does: the token exchange that issues them, and the JWT bearer grant that accepts them.
 - Only the `code` response type, as Passport supports: no implicit or hybrid flows.
-- Not supported yet: `prompt=login`, `max_age`, `acr_values`, the `claims` request parameter, request objects, front-channel logout, and dynamic registration of logout URIs.
+- Not supported yet: `prompt=login`, the `claims` request parameter, request objects, front-channel logout, and dynamic registration of logout URIs.
 
 ## Testing this package
 
