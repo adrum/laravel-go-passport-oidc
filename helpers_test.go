@@ -161,6 +161,13 @@ func newAppWith(t testing.TB, pkg laravel.Package, reauthenticate bool, with ...
 				route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
 				route.Post("/login", logIn)
 				route.Post("/logout", logOut)
+				// As a remember cookie leaves a session: signed in, without
+				// the provider's record of the sign-in.
+				route.Post("/forget-sign-in", func(r *web.Request) *web.Response {
+					r.Session().Forget("oidc.session")
+
+					return web.Text("Forgotten")
+				})
 				route.Get("/requested-acr", func(r *web.Request) *web.Response {
 					return web.JSON(append([]string{}, passportoidc.RequestedACR(r)...))
 				})

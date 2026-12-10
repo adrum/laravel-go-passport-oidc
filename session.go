@@ -29,6 +29,11 @@ type opSession struct {
 	// that reached, as the application named them.
 	AMR []string `json:"amr,omitempty"`
 	ACR string   `json:"acr,omitempty"`
+	// Estimated is set when the provider didn't see the sign-in, such as
+	// one by a remember cookie, which starts a session without its record:
+	// AuthTime is then when the provider first saw the session, and max_age
+	// can't trust it.
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 // Authenticated records that the signed-in user authenticated just now, for
@@ -63,7 +68,7 @@ func AuthenticatedWithACR(r *web.Request, acr string, amr ...string) {
 	}
 	// The same session, signed in again, keeps its sid, which relying
 	// parties already hold.
-	current.AuthTime, current.AMR, current.ACR = now, slices.Clone(amr), acr
+	current.AuthTime, current.AMR, current.ACR, current.Estimated = now, slices.Clone(amr), acr, false
 	r.Session().Put(sessionKey, current)
 	r.Session().Forget(requestedACRKey)
 }
@@ -75,7 +80,7 @@ func sessionOf(r *web.Request) opSession {
 	if ok && current.UserID == auth.ID(r) {
 		return current
 	}
-	current = opSession{ID: newSessionID(), UserID: auth.ID(r), AuthTime: date.Now(r).Unix()}
+	current = opSession{ID: newSessionID(), UserID: auth.ID(r), AuthTime: date.Now(r).Unix(), Estimated: true}
 	r.Session().Put(sessionKey, current)
 
 	return current
