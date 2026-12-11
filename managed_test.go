@@ -38,7 +38,7 @@ func TestManagedSignInAsTheGatewayDoesIt(t *testing.T) {
 	var subjects []passportoidc.IDJAGSubject
 	app := newBearerApp(t, &idp{}, func(cfg *passportoidc.JWTBearerIDJAGConfig) {
 		cfg.TrustedIssuers = []passportoidc.TrustedIssuer{{Issuer: server.URL, SubjectClaim: "public_id", AllowEmailFallback: true}}
-		cfg.SubjectResolver = func(ctx context.Context, subject passportoidc.IDJAGSubject) (int64, error) {
+		cfg.SubjectResolver = func(ctx context.Context, subject passportoidc.IDJAGSubject) (string, error) {
 			subjects = append(subjects, subject)
 
 			return byEmail(ctx, subject)

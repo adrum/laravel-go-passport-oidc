@@ -189,7 +189,7 @@ func TestAnIDTokenIsExchangedForAnIDJAG(t *testing.T) {
 	}
 
 	issued := events.Dispatched[passportoidc.IDJAGIssued]()
-	if len(issued) != 1 || issued[0].JTI != jti || issued[0].UserID != user.ID || issued[0].TargetClientID != "hub-at-target" || issued[0].ClientID != hub.ID.String() {
+	if len(issued) != 1 || issued[0].JTI != jti || issued[0].UserID != user.AuthIdentifier() || issued[0].TargetClientID != "hub-at-target" || issued[0].ClientID != hub.ID.String() {
 		t.Errorf("IDJAGIssued was %+v", issued)
 	}
 }
@@ -258,7 +258,8 @@ func TestTheTokenExchangeRefusesBadRequests(t *testing.T) {
 	hub := idjagClient(t, client, false)
 	other := idjagClient(t, client, false)
 	good := idToken(t, client, hub, user)
-	access, err := passport.IssueToken(client.Context(), hub, &user.ID, "openid")
+	userID := user.AuthIdentifier()
+	access, err := passport.IssueToken(client.Context(), hub, &userID, "openid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +363,7 @@ func TestThePolicyDecides(t *testing.T) {
 
 	request().AssertStatus(400).AssertJSONPath("error", "invalid_target").AssertJSONPath("error_description", "Not that server.")
 	if seen.Audience != idjagAudience || seen.Resource != idjagResource || !slices.Equal(seen.Scopes, []string{"mcp:read", "mcp:write"}) ||
-		seen.UserID != user.ID || seen.Client.ID != hub.ID || seen.User.(*User).Email != user.Email || seen.SubjectToken["azp"] != hub.ID.String() {
+		seen.UserID != user.AuthIdentifier() || seen.Client.ID != hub.ID || seen.User.(*User).Email != user.Email || seen.SubjectToken["azp"] != hub.ID.String() {
 		t.Errorf("the policy saw %+v", seen)
 	}
 

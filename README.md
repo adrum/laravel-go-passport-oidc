@@ -23,7 +23,7 @@ Packages: []laravel.Package{
 },
 ```
 
-It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply, including Laravel for Go v0.3.0's: the user type implements `auth.Authenticatable`.
+It installs Passport, with the `openid`, `profile`, `email`, `address` and `phone` scopes added. Passport's own requirements and settings still apply, including Laravel for Go v0.3.0's: the user type implements `auth.Authenticatable`. Users may have integer IDs or text ones, such as UUIDs, as Passport allows; every user ID this package hands the application, such as `IDJAGRequest.UserID`, is the user's `AuthIdentifier`.
 
 In the application's login handler, record when and how the user signed in, for the `auth_time` and `amr` of their ID tokens. The methods are [RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)'s, such as `pwd`, `otp`, `mfa` and `hwk`:
 
@@ -277,21 +277,21 @@ OIDC_JWT_BEARER_ID_JAG_REUSSER_ID_ALLOW_EMAIL_FALLBACK=true
 
 ```go
 passportoidc.New(passport.New[models.User](), func(cfg *passportoidc.Config) {
-	cfg.JWTBearer.IDJAG.SubjectResolver = func(ctx context.Context, subject passportoidc.IDJAGSubject) (int64, error) {
+	cfg.JWTBearer.IDJAG.SubjectResolver = func(ctx context.Context, subject passportoidc.IDJAGSubject) (string, error) {
 		user, err := model.Query[models.User]().WhereEq("reusser_id", subject.Subject).First(ctx)
 		if db.IsNotFound(err) && subject.EmailFallbackAllowed {
 			user, err = model.Query[models.User]().WhereEq("email", subject.Email).First(ctx)
 		}
 		if db.IsNotFound(err) {
-			return 0, nil
+			return "", nil
 		}
 
-		return user.ID, err
+		return user.AuthIdentifier(), err
 	}
 })
 ```
 
-Match on `Subject` first, the value of the issuer's subject claim, and on `Email` only when `EmailFallbackAllowed`: the issuer allows the fallback, and `email_verified` is JSON `true`, or the issuer is trusted not to need it. Return 0 when there's no user. The resolver may create the user, but two requests replaying one ID-JAG can both reach it, so find before creating. A user who may not connect the client, by `passport.Connector`, is refused too.
+Match on `Subject` first, the value of the issuer's subject claim, and on `Email` only when `EmailFallbackAllowed`: the issuer allows the fallback, and `email_verified` is JSON `true`, or the issuer is trusted not to need it. Return the user's `AuthIdentifier`, or `""` when there's no user. The resolver may create the user, but two requests replaying one ID-JAG can both reach it, so find before creating. A user who may not connect the client, by `passport.Connector`, is refused too.
 
 | Variable | Default | |
 | --- | --- | --- |

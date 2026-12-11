@@ -107,16 +107,16 @@ func randomID() string {
 
 // byEmail finds the user by a verified email, as an application's
 // SubjectResolver might.
-func byEmail(ctx context.Context, subject passportoidc.IDJAGSubject) (int64, error) {
+func byEmail(ctx context.Context, subject passportoidc.IDJAGSubject) (string, error) {
 	if !subject.EmailFallbackAllowed {
-		return 0, nil
+		return "", nil
 	}
 	user, err := model.Query[User]().WhereEq("email", subject.Email).First(ctx)
 	if db.IsNotFound(err) {
-		return 0, nil
+		return "", nil
 	}
 
-	return user.ID, err
+	return user.AuthIdentifier(), err
 }
 
 // newBearerApp builds a host application that accepts p's ID-JAGs for its
@@ -333,4 +333,16 @@ func TestAnIDJAGFromOneProviderIsAcceptedByAnother(t *testing.T) {
 
 	issued := presentIDJAG(accepting, hub, answer["access_token"].(string)).AssertOK().JSON[map[string]any]()
 	bearer(accepting, "GET", "/mcp", issued["access_token"]).AssertOK().AssertJSONPath("id", float64(local.ID))
+}
+
+func TestAResolverIDThatIsntAUserIsAccessDenied(t *testing.T) {
+	p := newIDP(t)
+	client := newBearerApp(t, p, func(cfg *passportoidc.JWTBearerIDJAGConfig) {
+		cfg.SubjectResolver = func(context.Context, passportoidc.IDJAGSubject) (string, error) { return "usr_01TAYLOR", nil }
+	})
+	taylor(t, client)
+	hub := bearerClient(t, client)
+
+	presentIDJAG(client, hub, p.sign(t, client.Now(), hub.ID.String(), nil)).AssertBadRequest().AssertJSONPath("error", "access_denied")
+	client.AssertDatabaseCount("oauth_access_tokens", 0)
 }

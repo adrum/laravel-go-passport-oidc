@@ -78,10 +78,10 @@ func loadVectors(t *testing.T) *vectors {
 type resolver struct {
 	mu       sync.Mutex
 	subjects []passportoidc.IDJAGSubject
-	user     int64
+	user     string
 }
 
-func (r *resolver) resolve(_ context.Context, subject passportoidc.IDJAGSubject) (int64, error) {
+func (r *resolver) resolve(_ context.Context, subject passportoidc.IDJAGSubject) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.subjects = append(r.subjects, subject)
@@ -118,7 +118,7 @@ func newVectorsApp(t *testing.T, v *vectors, change func(cfg *passportoidc.JWTBe
 	}))
 	t.Cleanup(keys.Close)
 
-	found := &resolver{user: 7}
+	found := &resolver{user: "7"}
 	client := newApp(t, func(cfg *passportoidc.Config) {
 		idjag := &cfg.JWTBearer.IDJAG
 		idjag.Enabled = true
@@ -155,7 +155,7 @@ func (a *vectorsApp) fetches() int {
 }
 
 type grantResult struct {
-	userID   int64
+	userID   string
 	resource string
 	scopes   []string
 	code     string
@@ -195,7 +195,7 @@ func TestIDJAGConformanceCases(t *testing.T) {
 				if subject.Subject != want.Subject || subject.Email != want.Email || subject.EmailFallbackAllowed != fallback {
 					t.Fatalf("the resolver was asked about %+v", subject)
 				}
-				if got.userID != 7 || got.resource != want.Resource || !slices.Equal(got.scopes, scopes) {
+				if got.userID != "7" || got.resource != want.Resource || !slices.Equal(got.scopes, scopes) {
 					t.Fatalf("the grant is %+v", got)
 				}
 
@@ -258,12 +258,12 @@ func TestAValidIDJAGForAClientOrUserThatIsntServedIsAccessDenied(t *testing.T) {
 	}
 
 	unknown := newVectorsApp(t, v, nil)
-	unknown.resolver.user = 0
+	unknown.resolver.user = ""
 	if got := unknown.grant(t, v.Cases[0].Assertion, "", "", true); got.code != "access_denied" {
 		t.Fatalf("an unknown user got %q", got.code)
 	}
 	// Neither spent the ID-JAG.
-	unknown.resolver.user = 7
+	unknown.resolver.user = "7"
 	if got := unknown.grant(t, v.Cases[0].Assertion, "", "", true); got.code != "" {
 		t.Fatalf("got %q", got.code)
 	}

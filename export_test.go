@@ -11,7 +11,7 @@ import (
 // vectors need: their client IDs aren't Passport's. It returns the user,
 // resource and scopes of the token the grant would issue, or the OAuth
 // error that refuses it.
-func GrantIDJAG(ctx context.Context, assertion, scope, resource, clientID string, confidential bool) (userID int64, tokenResource string, scopes []string, code string, err error) {
+func GrantIDJAG(ctx context.Context, assertion, scope, resource, clientID string, confidential bool) (userID string, tokenResource string, scopes []string, code string, err error) {
 	decided, failure, err := From(ctx).idjag.grant(ctx, bearerRequest{
 		assertion:    assertion,
 		scope:        scope,
@@ -20,10 +20,10 @@ func GrantIDJAG(ctx context.Context, assertion, scope, resource, clientID string
 		confidential: confidential,
 	}, date.Now(ctx))
 	if failure != nil {
-		return 0, "", nil, failure.code, nil
+		return "", "", nil, failure.code, nil
 	}
 	if err != nil {
-		return 0, "", nil, "", err
+		return "", "", nil, "", err
 	}
 
 	return decided.userID, decided.resource, decided.scopes, "", nil

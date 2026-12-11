@@ -91,15 +91,15 @@ func (t TrustedIssuer) AllowsClient(clientID string) bool {
 	return len(t.AllowedClientIDs) == 0 || slices.Contains(t.AllowedClientIDs, clientID)
 }
 
-// SubjectResolver returns the ID of the Passport user an ID-JAG is for, or 0
-// when there's none, which refuses the request with access_denied. It may
+// SubjectResolver returns the ID of the Passport user an ID-JAG is for, as
+// their AuthIdentifier gives it, or "" when there's none, which refuses the request with access_denied. It may
 // create the user. Match the subject first, and fall back to the email only
 // when [IDJAGSubject.EmailFallbackAllowed] is set.
 //
 // Two requests replaying one ID-JAG at once can both reach the resolver,
 // though only one gets a token, so it must be safe to call twice for the
 // same user: find the user first, and only then create them.
-type SubjectResolver func(ctx context.Context, subject IDJAGSubject) (int64, error)
+type SubjectResolver func(ctx context.Context, subject IDJAGSubject) (string, error)
 
 // IDJAGSubject is who an ID-JAG is for, as the [SubjectResolver] sees it.
 type IDJAGSubject struct {
@@ -361,13 +361,13 @@ type bearerRequest struct {
 	allowedScopes []string
 	// mayConnect reports whether the user the resolver found may connect
 	// the client. Nil lets every user.
-	mayConnect func(ctx context.Context, userID int64) (bool, error)
+	mayConnect func(ctx context.Context, userID string) (bool, error)
 }
 
 // bearerGrant is what the access token for an accepted ID-JAG is for.
 type bearerGrant struct {
 	idjag  *IDJAG
-	userID int64
+	userID string
 	// resource is the one resource the token is for.
 	resource string
 	// scopes may be empty, for the server's defaults.
@@ -434,16 +434,16 @@ func (v *idjagVerifier) grant(ctx context.Context, req bearerRequest, now time.T
 	if err != nil {
 		return nil, nil, err
 	}
-	if userID != 0 && req.mayConnect != nil {
+	if userID != "" && req.mayConnect != nil {
 		allowed, err := req.mayConnect(ctx, userID)
 		if err != nil {
 			return nil, nil, err
 		}
 		if !allowed {
-			userID = 0
+			userID = ""
 		}
 	}
-	if userID == 0 {
+	if userID == "" {
 		return nil, badRequest("access_denied", "The user isn't known to this server."), nil
 	}
 
@@ -539,8 +539,8 @@ func (g tokenEndpoint[U]) bearer(r *web.Request, form url.Values) (map[string]an
 		clientID:      client.ID.String(),
 		confidential:  client.Confidential(),
 		allowedScopes: allowed,
-		mayConnect: func(ctx context.Context, userID int64) (bool, error) {
-			user, err := g.o.passport.Users().Find(ctx, strconv.FormatInt(userID, 10))
+		mayConnect: func(ctx context.Context, userID string) (bool, error) {
+			user, err := g.o.passport.Users().Find(ctx, userID)
 			if user == nil || err != nil {
 				return false, err
 			}
@@ -576,10 +576,15 @@ func issueBearerToken(ctx context.Context, client *passport.Client, decided *bea
 		scopes = []string{}
 	}
 
+	userID := decided.userID
+	// The OAuth tables keep user_id as a big integer unless the user's ID is
+	// text, as Passport decides.
+	if _, err := strconv.ParseInt(userID, 10, 64); err != nil && !cfg.TextUserIDs {
+		return nil, fmt.Errorf("passportoidc: the SubjectResolver returned %q, which isn't an integer, as Passport's user IDs are", userID)
+	}
 	now := date.Now(ctx)
 	expiresAt := now.Add(cfg.AccessTokenLifetime)
 	resource := decided.resource
-	userID := decided.userID
 	token := passport.AccessToken{
 		ID:        str.Random(80),
 		UserID:    &userID,
@@ -599,7 +604,7 @@ func issueBearerToken(ctx context.Context, client *passport.Client, decided *bea
 		"aud":       resource,
 		"client_id": client.ID.String(),
 		"jti":       token.ID,
-		"sub":       strconv.FormatInt(userID, 10),
+		"sub":       userID,
 		"iat":       now.Unix(),
 		"nbf":       now.Unix(),
 		"exp":       expiresAt.Unix(),

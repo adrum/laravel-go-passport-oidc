@@ -3,7 +3,7 @@ module github.com/adrum/laravel-go-passport-oidc
 go 1.27
 
 require (
-	github.com/reusserdesign/laravel-go-passport v0.3.1
+	github.com/reusserdesign/laravel-go-passport v0.3.2
 	go.laravel.com v0.3.0
 )
 

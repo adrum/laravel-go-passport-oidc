@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -64,9 +63,9 @@ type IDJAGPolicy func(ctx context.Context, request IDJAGRequest) (IDJAGDecision,
 // about a user who may still connect it.
 type IDJAGRequest struct {
 	Client *passport.Client
-	// UserID is the user the ID token is about, and User is them, as a *U
-	// of the application's user type.
-	UserID int64
+	// UserID is the user the ID token is about, as their AuthIdentifier
+	// gives it, and User is them, as a *U of the application's user type.
+	UserID string
 	User   any
 	// SubjectToken is the ID token's claims.
 	SubjectToken Claims
@@ -120,7 +119,7 @@ func DenyIDJAG(code, description string) IDJAGDecision {
 // one, so it's the only record of it, such as for an audit log.
 type IDJAGIssued struct {
 	ClientID       string   `json:"client_id"`
-	UserID         int64    `json:"user_id"`
+	UserID         string   `json:"user_id"`
 	Audience       string   `json:"audience"`
 	TargetClientID string   `json:"target_client_id"`
 	Resource       string   `json:"resource,omitempty"`
@@ -274,10 +273,10 @@ func (g tokenEndpoint[U]) exchange(r *web.Request, form url.Values) (map[string]
 		return nil, badRequest("invalid_grant", "The subject_token is invalid."), nil
 	}
 	sub, _ := claims["sub"].(string)
-	userID, err := strconv.ParseInt(sub, 10, 64)
-	if err != nil {
+	if sub == "" {
 		return nil, badRequest("invalid_grant", "The subject_token has no subject."), nil
 	}
+	userID := sub
 	// A user who was deleted, suspended or may no longer connect the client
 	// since the ID token was issued has no grant left to exchange.
 	user, err := g.o.passport.Users().Find(r, sub)

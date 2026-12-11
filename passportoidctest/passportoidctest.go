@@ -11,7 +11,6 @@ package passportoidctest
 
 import (
 	"encoding/base64"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -77,12 +76,7 @@ func VerifyLogoutToken(t testing.TB, c *laraveltest.Client, token, clientID stri
 func IDToken[U auth.Authenticatable](t testing.TB, c *laraveltest.Client, client *passport.Client, user *U, scopes ...string) string {
 	t.Helper()
 	ctx := c.Context()
-	key := (*user).AuthIdentifier()
-	userID, err := strconv.ParseInt(key, 10, 64)
-	if err != nil {
-		t.Fatalf("passportoidctest: the user's ID %q isn't an integer, which Passport needs", key)
-	}
-	token, err := passportoidc.IssueIDToken(ctx, client, userID, scopes...)
+	token, err := passportoidc.IssueIDToken(ctx, client, (*user).AuthIdentifier(), scopes...)
 	if err != nil {
 		t.Fatal(err)
 	}

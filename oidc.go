@@ -19,7 +19,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,7 +62,7 @@ type Server struct {
 	appURL string
 	// claims returns the claims of the user userID, or nil when there's no
 	// such user.
-	claims func(ctx context.Context, userID int64) (Claims, error)
+	claims func(ctx context.Context, userID string) (Claims, error)
 	// transport sends logout tokens.
 	transport func() http.RoundTripper
 	// idjag checks the ID-JAGs presented, while they're accepted.
@@ -198,8 +197,8 @@ func (o *OIDC[U]) extendPassport(cfg *passport.Config) {
 
 // claimsOf returns the claims of the user userID, or nil when Passport can't
 // find them.
-func (o *OIDC[U]) claimsOf(ctx context.Context, userID int64) (Claims, error) {
-	user, err := o.passport.Users().Find(ctx, strconv.FormatInt(userID, 10))
+func (o *OIDC[U]) claimsOf(ctx context.Context, userID string) (Claims, error) {
+	user, err := o.passport.Users().Find(ctx, userID)
 	if user == nil || err != nil {
 		return nil, err
 	}

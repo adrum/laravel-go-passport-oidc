@@ -75,7 +75,7 @@ func TestJWTBearerSettingsThatCantWorkFailToBoot(t *testing.T) {
 	valid := func() JWTBearerIDJAGConfig {
 		return JWTBearerIDJAGConfig{
 			Enabled:         true,
-			SubjectResolver: func(context.Context, IDJAGSubject) (int64, error) { return 0, nil },
+			SubjectResolver: func(context.Context, IDJAGSubject) (string, error) { return "", nil },
 			Algorithms:      []string{"RS256"},
 			Resources:       []string{"https://app.example.com/mcp"},
 			TrustedIssuers:  []TrustedIssuer{{Name: "reusser-id", Issuer: "https://id.reusser.com"}},

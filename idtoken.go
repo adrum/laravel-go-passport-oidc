@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"go.laravel.com/date"
@@ -219,13 +218,13 @@ type idTokenDetails struct {
 
 // idToken signs an ID token for client about the user userID, with the
 // claims scopes release.
-func (s *Server) idToken(ctx context.Context, client *passport.Client, userID int64, scopes []string, details idTokenDetails) (string, error) {
+func (s *Server) idToken(ctx context.Context, client *passport.Client, userID string, scopes []string, details idTokenDetails) (string, error) {
 	userClaims, err := s.claims(ctx, userID)
 	if err != nil {
 		return "", err
 	}
 	if userClaims == nil {
-		return "", fmt.Errorf("passportoidc: the user %d can't be found for their ID token", userID)
+		return "", fmt.Errorf("passportoidc: the user %q can't be found for their ID token", userID)
 	}
 	server := passport.From(ctx)
 	keys, err := server.Keys()
@@ -238,7 +237,7 @@ func (s *Server) idToken(ctx context.Context, client *passport.Client, userID in
 	now := date.Now(ctx)
 	clientID := client.ID.String()
 	claims["iss"] = server.Issuer()
-	claims["sub"] = strconv.FormatInt(userID, 10)
+	claims["sub"] = userID
 	claims["aud"] = clientID
 	claims["azp"] = clientID
 	claims["iat"] = now.Unix()
@@ -278,10 +277,10 @@ func tokenHash(token string) string {
 // a nonce, sid, auth_time or at_hash. It skips the grants' checks: it's for
 // tests, such as an id_token_hint for the end session endpoint, and for
 // trusted code.
-func IssueIDToken(ctx context.Context, client *passport.Client, userID int64, scopes ...string) (string, error) {
+func IssueIDToken[K passport.UserKey](ctx context.Context, client *passport.Client, userID K, scopes ...string) (string, error) {
 	if client == nil {
 		return "", errors.New("passportoidc: IssueIDToken needs a client")
 	}
 
-	return From(ctx).idToken(ctx, client, userID, scopes, idTokenDetails{})
+	return From(ctx).idToken(ctx, client, fmt.Sprint(userID), scopes, idTokenDetails{})
 }

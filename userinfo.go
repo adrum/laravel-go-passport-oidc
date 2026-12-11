@@ -3,7 +3,6 @@ package passportoidc
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"go.laravel.com/web"
 
@@ -33,7 +32,7 @@ func (o *OIDC[U]) userInfo(r *web.Request) *web.Response {
 	}
 
 	claims := map[string]any(release(From(r).config.claimSets(), passport.From(r).Config().Expand(token.Scopes), userClaims))
-	claims["sub"] = strconv.FormatInt(*token.UserID, 10)
+	claims["sub"] = *token.UserID
 
 	return web.JSON(claims).WithHeader("Cache-Control", "no-store").WithHeader("Pragma", "no-cache")
 }
