@@ -301,13 +301,13 @@ func TestNothingChangesWhileIDJAGsArentAccepted(t *testing.T) {
 // trusts it, accepts the ID-JAG for an access token for its own user.
 func TestAnIDJAGFromOneProviderIsAcceptedByAnother(t *testing.T) {
 	const idpURL = "https://id.example.com"
-	var target string
+	var target, email string
 	issuing := newApp(t, func(cfg *passportoidc.Config) {
 		cfg.TokenExchange.IDJAG.Enabled = true
 		cfg.TokenExchange.IDJAG.Policy = func(_ context.Context, request passportoidc.IDJAGRequest) (passportoidc.IDJAGDecision, error) {
-			user := request.User.(*User)
-
-			return passportoidc.AllowIDJAG(target, request.Scopes, time.Minute, passportoidc.Claims{"email": user.Email, "email_verified": true}), nil
+			// The IdP asserts the email the person has at the other
+			// application, which resolves them by it.
+			return passportoidc.AllowIDJAG(target, request.Scopes, time.Minute, passportoidc.Claims{"email": email, "email_verified": true}), nil
 		}
 	}, laraveltestEnv("OIDC_ISSUER", idpURL))
 	keys, err := passport.From(issuing.Context()).Keys()
@@ -324,9 +324,9 @@ func TestAnIDJAGFromOneProviderIsAcceptedByAnother(t *testing.T) {
 	})
 	local := taylor(t, accepting)
 	hub := bearerClient(t, accepting)
-	target = hub.ID.String()
+	target, email = hub.ID.String(), local.Email
 
-	user := taylor(t, issuing)
+	user := taylorAt(t, issuing, "taylor@id.example.com")
 	gateway := idjagClient(t, issuing, false)
 	answer := exchangeIDToken(issuing, gateway, idjagRequest(idToken(t, issuing, gateway, user),
 		"audience", appURL, "resource", mcpResource, "scope", "mcp:use")).AssertOK().JSON[map[string]any]()

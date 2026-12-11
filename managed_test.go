@@ -64,15 +64,21 @@ func TestManagedSignInAsTheGatewayDoesIt(t *testing.T) {
 				return passportoidc.DenyIDJAG("invalid_target", ""), nil
 			}
 			user := request.User.(*User)
+			// Taylor has another address at the IdP than at the app, which
+			// resolves people by email: the IdP's directory maps it.
+			email := user.Email
+			if email == "taylor@id.example.com" {
+				email = local.Email
+			}
 
 			return passportoidc.AllowIDJAG(appClient.ID.String(), request.Scopes, 5*time.Minute, passportoidc.Claims{
 				"public_id":      "usr_" + strconv.FormatInt(user.ID, 10),
-				"email":          user.Email,
+				"email":          email,
 				"email_verified": true,
 			}), nil
 		}
 	}), true, laraveltestEnv("APP_URL", server.URL, "OIDC_ISSUER", server.URL))
-	user := taylor(t, issuer)
+	user := taylorAt(t, issuer, "taylor@id.example.com")
 	gateway := idjagClient(t, issuer, false)
 	idpMetadata := issuer.Get("/.well-known/openid-configuration").AssertOK().JSON[map[string]any]()
 	if !slices.Equal(toStrings(idpMetadata["identity_chaining_requested_token_types_supported"]), []string{passportoidc.TokenTypeIDJAG}) {

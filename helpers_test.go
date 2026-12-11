@@ -232,9 +232,19 @@ func createUser(t testing.TB, client *laraveltest.Client, user User) *User {
 
 func taylor(t testing.TB, client *laraveltest.Client) *User {
 	t.Helper()
+
+	return taylorAt(t, client, "taylor@example.com")
+}
+
+// taylorAt creates Taylor with email. A test with two applications gives the
+// second its own address: on a shared Postgres or MySQL test database, both
+// applications' open test transactions would otherwise wait on each other for
+// the same unique email.
+func taylorAt(t testing.TB, client *laraveltest.Client, email string) *User {
+	t.Helper()
 	phone, company, verified := "+1 501 555 0100", "Laravel", client.Now()
 
-	return createUser(t, client, User{Name: "Taylor Otwell", Email: "taylor@example.com", Phone: &phone, Company: &company, VerifiedAt: &verified})
+	return createUser(t, client, User{Name: "Taylor Otwell", Email: email, Phone: &phone, Company: &company, VerifiedAt: &verified})
 }
 
 // signIn signs user in on the client's browser, with a real session.
