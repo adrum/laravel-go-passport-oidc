@@ -518,7 +518,9 @@ func authenticateClient(r *web.Request, id, secret string) (*passport.Client, *o
 		return client, nil, nil
 	}
 
-	key := "passport.client-auth:" + client.ID.String() + ":" + r.IP()
+	// The key is Passport's, so both endpoints share one limit. An IPv6
+	// address counts with the rest of its /64, as Passport counts it.
+	key := "passport.client-auth:" + client.ID.String() + ":" + r.IPNetwork()
 	var full *rate.TooManyAttemptsError
 	quota, err := rate.Check(r, key, failedClientAuthLimit)
 	if err != nil && !errors.As(err, &full) {

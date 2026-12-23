@@ -307,6 +307,25 @@ func TestTheTokenExchangeChecksTheClient(t *testing.T) {
 	}
 }
 
+func TestWrongSecretsAreLimitedForEachIPv6Network(t *testing.T) {
+	client := newIDJAGApp(t, idjagPolicy)
+	user := taylor(t, client)
+	hub := idjagClient(t, client, false)
+	credentials := base64.StdEncoding.EncodeToString([]byte(hub.ID.String() + ":wrong"))
+	exchange := func(ip string) *webtest.Response {
+		return client.NewBrowser().WithIP(ip).WithHeader("Authorization", "Basic "+credentials).
+			Post("/oauth/token", idjagRequest(idToken(t, client, hub, user)))
+	}
+
+	// Rotating through the addresses of one /64 doesn't buy more guesses.
+	for i := range 10 {
+		exchange("2001:db8:1:2::" + strconv.Itoa(i+1)).AssertStatus(401)
+	}
+	exchange("2001:db8:1:2:ffff::1").AssertStatus(429).AssertJSONPath("error", "invalid_client")
+	// Another network has its own limit.
+	exchange("2001:db8:1:3::1").AssertStatus(401)
+}
+
 func TestAPublicClientMayExchangeWhenAllowed(t *testing.T) {
 	client := newApp(t, func(cfg *passportoidc.Config) {
 		cfg.TokenExchange.IDJAG.Enabled = true
